@@ -29,6 +29,7 @@ class AuditLog(BaseModel):
         Index("ix_audit_logs_changed_at", "created_at"),
     )
 
+    upload_job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     entity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     action: Mapped[str] = mapped_column(

@@ -23,7 +23,11 @@ interface ChatTurn {
   loading: boolean;
 }
 
+import apiClient from "@/services/api";
+import { useMinimumRole } from "@/hooks/useMinimumRole";
+
 export default function RAGChatbotPage() {
+  const canManage = useMinimumRole("department_coordinator");
   const [info, setInfo] = useState<RAGInfo | null>(null);
   const [documents, setDocuments] = useState<RAGDocumentItem[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -183,7 +187,7 @@ export default function RAGChatbotPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left: document library */}
         <div className="lg:col-span-1 space-y-4">
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+          {canManage && <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <h2 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
               <Upload className="w-4 h-4" /> Upload Document
             </h2>
@@ -224,13 +228,13 @@ export default function RAGChatbotPage() {
               {uploading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
               {uploading ? "Uploading…" : "Upload PDF"}
             </button>
-          </div>
+          </div>}
 
           <div className="rounded-xl border border-border bg-card overflow-hidden">
             <div className="px-4 py-3 border-b border-border flex items-center justify-between">
               <span className="text-sm font-semibold text-foreground flex items-center gap-1.5">
                 <FileText className="w-4 h-4" /> Documents
-                {info && ` (${info.ready_document_count}/${info.document_count} ready)`}
+                {` (${documents.filter((doc) => doc.status === "ready").length}/${documents.length} ready)`}
               </span>
             </div>
             <div className="divide-y divide-border max-h-[420px] overflow-y-auto">
@@ -247,17 +251,21 @@ export default function RAGChatbotPage() {
                       {doc.academic_year && ` · ${doc.academic_year}`}
                       {doc.status === "ready" && doc.chunk_count != null && ` · ${doc.chunk_count} chunks`}
                     </p>
-                    {doc.status === "failed" && doc.error_message && (
-                      <p className="text-[11px] text-red-600 mt-0.5">{doc.error_message}</p>
+                    {doc.error_message && (
+                      <p className={`text-[11px] mt-0.5 ${doc.status === "failed" ? "text-red-600" : "text-amber-700"}`}>{doc.error_message}</p>
                     )}
                   </div>
-                  <button
+                  {canManage && doc.status === "failed" && <button className="text-xs underline" onClick={async () => {
+                    try { await apiClient.post(`/rag/documents/${doc.id}/retry`); await loadDocuments(); }
+                    catch (error: any) { alert(error.response?.data?.detail ?? "Retry failed."); }
+                  }}>Retry indexing</button>}
+                  {canManage && <button
                     onClick={() => handleDelete(doc.id)}
                     className="text-muted-foreground hover:text-red-600 transition flex-shrink-0"
                     title="Remove document"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  </button>}
                 </div>
               ))}
             </div>

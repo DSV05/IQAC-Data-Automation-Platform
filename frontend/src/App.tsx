@@ -34,8 +34,8 @@ export default function App() {
           <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/master-data" element={<MasterDataPage />} />
-            <Route path="/uploads" element={<UploadsPage />} />
-            <Route path="/validation" element={<ValidationPage />} />
+            <Route path="/uploads" element={<ProtectedRoute minimumRole="data_entry_operator"><UploadsPage /></ProtectedRoute>} />
+            <Route path="/validation" element={<ProtectedRoute minimumRole="data_entry_operator"><ValidationPage /></ProtectedRoute>} />
             <Route path="/users" element={<ProtectedRoute minimumRole="iqac_admin"><UsersPage /></ProtectedRoute>} />
             <Route path="/reports" element={<ReportsPage />} />
             <Route path="/excel-autofill" element={<ExcelAutoFillPage />} />
@@ -44,7 +44,7 @@ export default function App() {
             <Route path="/search" element={<GlobalSearchPage />} /> 
             <Route path="/workflow" element={<WorkflowPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/audit" element={<AuditLogsPage />} />
+            <Route path="/audit" element={<ProtectedRoute minimumRole="iqac_admin"><AuditLogsPage /></ProtectedRoute>} />
           </Route>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />

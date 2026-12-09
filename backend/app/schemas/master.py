@@ -162,7 +162,7 @@ class StudentBase(BaseModel):
 
 
 class StudentCreate(StudentBase):
-    pass
+    department_id: uuid.UUID
 
 
 class StudentUpdate(BaseModel):

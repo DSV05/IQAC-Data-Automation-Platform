@@ -2,7 +2,7 @@
 import enum
 import uuid
 
-from sqlalchemy import Enum, ForeignKey, Integer, String
+from sqlalchemy import LargeBinary, JSON, Enum, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -34,6 +34,8 @@ class ReportGenerationLog(BaseModel):
         Enum(ReportFormat, values_callable=lambda obj: [e.value for e in obj]), nullable=False,
     )
     academic_year: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    provenance: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    final_file: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     file_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     user: Mapped["User"] = relationship("User")  # type: ignore

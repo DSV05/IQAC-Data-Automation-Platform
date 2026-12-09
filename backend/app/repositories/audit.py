@@ -20,10 +20,13 @@ class AuditLogRepository(BaseRepository[AuditLog]):
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         q: str | None = None,  # free-text match on entity_label
+        upload_job_id: uuid.UUID | None = None,
         page: int = 1,
         size: int = 50,
     ) -> tuple[list[AuditLog], int]:
         filters = []
+        if upload_job_id:
+            filters.append(AuditLog.upload_job_id == upload_job_id)
         if entity_type:
             filters.append(AuditLog.entity_type == entity_type)
         if entity_id:

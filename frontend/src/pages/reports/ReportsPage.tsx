@@ -1,11 +1,17 @@
+import { academicYears } from "@/utils/academicYears";
 import { useEffect, useState } from "react";
 import { FileBarChart, FileSpreadsheet, FileText, Download, RefreshCw, History } from "lucide-react";
 import { reportsService } from "@/services/reports.service";
 import type { ReportFormat, ReportHistoryItem, ReportType, ReportTypeInfo } from "@/types";
 
-const ACADEMIC_YEARS = ["All years", "2024-25", "2023-24", "2022-23", "2021-22", "2020-21"];
+const ACADEMIC_YEARS = ["All years", ...academicYears];
+
+import { useMinimumRole } from "@/hooks/useMinimumRole";
 
 export default function ReportsPage() {
+  const canGenerate = useMinimumRole("department_coordinator");
+  const canFinalize = useMinimumRole("iqac_admin");
+  const [final, setFinal] = useState(false);
   const [types, setTypes] = useState<ReportTypeInfo[]>([]);
   const [history, setHistory] = useState<ReportHistoryItem[]>([]);
   const [academicYear, setAcademicYear] = useState("2023-24");
@@ -22,10 +28,14 @@ export default function ReportsPage() {
     const key = `${type}-${format}`;
     setGenerating(key);
     try {
-      await reportsService.generateAndDownload(type, format, academicYear === "All years" ? undefined : academicYear);
+      await reportsService.generateAndDownload(type, format, academicYear === "All years" ? undefined : academicYear, final);
       loadHistory();
     } catch (e: any) {
-      alert(e?.response?.data?.detail || "Report generation failed. Please try again.");
+      const data = e.response?.data;
+      const detail = data instanceof Blob ? await data.text().then(text => {
+        try { return JSON.parse(text).detail; } catch { return undefined; }
+      }) : data?.detail;
+      alert(detail || "Report generation failed. Please try again.");
     } finally {
       setGenerating(null);
     }
@@ -44,6 +54,7 @@ export default function ReportsPage() {
       </div>
 
       <div className="rounded-xl border border-border bg-card p-4 flex items-center gap-3">
+        {canFinalize && <label><input type="checkbox" checked={final} onChange={e => setFinal(e.target.checked)} /> Final report from locked submissions</label>}
         <label className="text-sm font-medium text-foreground">Academic Year</label>
         <select
           value={academicYear}
@@ -64,7 +75,7 @@ export default function ReportsPage() {
             <div className="flex gap-2">
               <button
                 onClick={() => handleGenerate(t.value, "xlsx")}
-                disabled={generating === `${t.value}-xlsx`}
+                disabled={!canGenerate || generating === `${t.value}-xlsx`}
                 className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-[#003087] hover:bg-[#002266] text-white text-xs font-medium px-3 py-2 transition disabled:opacity-50"
               >
                 {generating === `${t.value}-xlsx` ? (
@@ -76,7 +87,7 @@ export default function ReportsPage() {
               </button>
               {t.value !== "nirf" && <button
                 onClick={() => handleGenerate(t.value, "pdf")}
-                disabled={generating === `${t.value}-pdf`}
+                disabled={!canGenerate || generating === `${t.value}-pdf`}
                 className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-[#C9A227] hover:bg-[#B08F1E] text-white text-xs font-medium px-3 py-2 transition disabled:opacity-50"
               >
                 {generating === `${t.value}-pdf` ? (
@@ -103,6 +114,9 @@ export default function ReportsPage() {
           {history.map((h) => (
             <div key={h.id} className="px-4 py-2.5 flex items-center gap-3 text-sm">
               <Download className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+              {h.provenance ? <details><summary>Final</summary><p>Template {h.provenance.template}</p>
+                {Object.entries(h.provenance.submissions).map(([id, version]) => <p key={id}>{id} · v{version}</p>)}
+                <button onClick={() => reportsService.downloadFinal(h.id, `${h.report_type}_${h.academic_year}.${h.report_format}`)}>Download saved file</button></details> : <span>Draft</span>}
               <span className="font-medium text-foreground">{REPORT_LABELS[h.report_type] || h.report_type}</span>
               <span className="text-xs uppercase text-muted-foreground border border-border rounded px-1.5 py-0.5">
                 {h.report_format}

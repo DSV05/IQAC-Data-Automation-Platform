@@ -70,6 +70,7 @@ export default function AuditLogsPage() {
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
   const SIZE = 25;
+  const jobId = new URLSearchParams(location.search).get("upload_job_id") || undefined;
 
   const [filters, setFilters] = useState({
     entity_type: "", action: "", source: "", q: "",
@@ -86,7 +87,7 @@ export default function AuditLogsPage() {
     setError(null);
     auditService
       .list({
-        page, size: SIZE,
+        page, size: SIZE, upload_job_id: jobId,
         entity_type: filters.entity_type || undefined,
         action: filters.action || undefined,
         source: filters.source || undefined,
@@ -105,6 +106,24 @@ export default function AuditLogsPage() {
 
   useEffect(() => { setPage(1); }, [filters]);
 
+  async function exportChanges() {
+    try {
+      const query = Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
+      const entries: AuditLogEntry[] = [];
+      let page = 1;
+      while (true) {
+        const batch = await auditService.list({ ...query, upload_job_id: jobId, page, size: 500 });
+        entries.push(...batch.items);
+        if (page >= batch.pages) break;
+        page++;
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(entries, null, 2)], {type: "application/json"}));
+      const link = document.createElement("a");
+      link.href = url; link.download = "audit-changes.json"; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setError("Could not export audit records."); }
+  }
+
   const activeFilterCount = Object.values(filters).filter(Boolean).length;
 
   return (
@@ -119,6 +138,8 @@ export default function AuditLogsPage() {
             Every create, update, and delete across master data — who, what changed, and when.
           </p>
         </div>
+        {jobId && <span>Upload {jobId}</span>}
+        <button onClick={exportChanges} className="underline text-sm">Export filtered changes</button>
         <button
           onClick={() => setShowFilters((v) => !v)}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium transition ${

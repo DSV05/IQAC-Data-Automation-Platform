@@ -3,6 +3,7 @@ Upload Service — orchestrates the full upload pipeline.
 """
 import math
 import os
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +33,17 @@ class UploadService:
         self.db = db
         self.repo = UploadRepository(db)
 
+    async def preview(self, file, entity_type, academic_year, current_user, mode):
+        # Exercise the same validation and insert rules inside a rolled-back savepoint.
+        with tempfile.TemporaryDirectory() as folder:
+            transaction = await self.db.begin_nested()
+            try:
+                result = await self.process_upload(file, entity_type, academic_year, current_user, mode, folder)
+                result.pop("job_id", None)
+                return result
+            finally:
+                await transaction.rollback()
+
     async def process_upload(
         self,
         file: UploadFile,
@@ -39,6 +51,7 @@ class UploadService:
         academic_year: str,
         current_user: User,
         mode: str = "insert",
+        storage_root: str | None = None,
     ) -> dict:
         # 1. Validate file extension
         filename = file.filename or "upload.xlsx"
@@ -72,7 +85,11 @@ class UploadService:
             )
 
         # 4. Save to disk — ensure directory exists
-        upload_dir = Path(settings.UPLOAD_DIR) / entity_type / academic_year
+        import re
+        if not re.fullmatch(r"\d{4}-\d{2}", academic_year):
+            raise HTTPException(422, "Academic year must use YYYY-YY.")
+        filename = Path(filename.replace("\\", "/")).name
+        upload_dir = Path(storage_root or settings.UPLOAD_DIR) / entity_type / academic_year
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         safe_name = f"{uuid.uuid4().hex}_{filename}"
@@ -101,8 +118,12 @@ class UploadService:
                 select(CustomColumnDef).where(CustomColumnDef.entity_type == entity_type)
             )).scalars().all()
             validator = ExcelValidator(entity_type, academic_year, mode=mode, custom_columns=custom_columns)
+            from app.models.custom_column import TemplateHeaders
+            headers = await self.db.get(TemplateHeaders, entity_type)
+            if headers:
+                validator.aliases.update({label.strip().lower(): field for field, label in headers.labels.items()})
             result = validator.validate(str(file_path))
-            await self._resolve_relationships(result, entity_type, academic_year)
+            await self._resolve_relationships(result, entity_type, academic_year, mode)
         except ValueError as e:
             logger.error("Validation failed", error=str(e))
             await self.repo.update_status(
@@ -124,11 +145,19 @@ class UploadService:
         inserted = updated = skipped_existing = 0
         db_error: str | None = None
 
+        preview_rows = None if storage_root is None else [
+            {"row": error.row, "action": "Reject", "detail": f"{error.field}: {error.error}"}
+            for error in result.errors[:200]
+        ]
         if result.valid_rows:
             try:
-                inserted, updated, skipped_existing = await insert_rows(
-                    self.db, entity_type, result.valid_rows, mode=mode, actor=current_user
-                )
+                async with self.db.begin_nested():
+                    inserted, updated, skipped_existing = await insert_rows(
+                        self.db, entity_type, result.valid_rows, mode=mode, actor=current_user, upload_job_id=job.id,
+                        preview_rows=preview_rows,
+                    )
+            except HTTPException:
+                raise
             except Exception as e:
                 logger.error("DB insertion error", error=str(e))
                 db_error = str(e)
@@ -178,6 +207,7 @@ class UploadService:
         )
 
         return {
+            **({"preview_rows": sorted(preview_rows, key=lambda row: row["row"])} if preview_rows is not None else {}),
             "job_id": str(job.id),
             "status": final_status.value,
             "entity_type": entity_type,
@@ -195,7 +225,7 @@ class UploadService:
             "has_more_errors": len(result.errors) > 50,
         }
 
-    async def _resolve_relationships(self, result, entity_type: str, academic_year: str) -> None:
+    async def _resolve_relationships(self, result, entity_type: str, academic_year: str, mode: str = "insert") -> None:
         """Resolve spreadsheet department names or codes to database IDs.
 
         This is deliberately per-row. This lets a single workbook contain
@@ -207,7 +237,7 @@ class UploadService:
         nothing to resolve for them beyond department.
         """
         department_entities = {
-            "faculty", "students", "research", "patents", "placements",
+            "faculty", "students", "research", "patents", "placements", "higher_studies",
             "funded_projects", "consultancy",
         }
         if entity_type not in department_entities:
@@ -224,7 +254,7 @@ class UploadService:
         for row in result.valid_rows:
             row_number = row.get("_row_number", 0)
             row_errors: list[RowError] = []
-            is_new = not row.get("_record_id")
+            is_new = mode == "insert" and not row.get("_record_id")
             department_value = row.get("department")
             department = departments_by_key.get(str(department_value).strip().casefold()) if department_value else None
 
@@ -242,9 +272,9 @@ class UploadService:
                 valid_rows.append(row)
         result.valid_rows = valid_rows
 
-    async def get_error_report(self, job_id: uuid.UUID) -> tuple[bytes, str]:
+    async def get_error_report(self, job_id: uuid.UUID, owner: uuid.UUID | None = None) -> tuple[bytes, str]:
         job = await self.repo.get_with_uploader(job_id)
-        if not job:
+        if not job or (owner is not None and job.uploaded_by != owner):
             raise HTTPException(status_code=404, detail="Upload job not found")
 
         errors = [
@@ -284,12 +314,12 @@ class UploadService:
         status_enums = [UploadStatus(s) for s in statuses] if statuses else None
         return await self.repo.delete_by_statuses(status_enums)
 
-    async def list_jobs(self, page=1, size=20, entity_type=None, status_filter=None) -> dict:
+    async def list_jobs(self, page=1, size=20, entity_type=None, status_filter=None, owner=None) -> dict:
         status_enum = UploadStatus(status_filter) if status_filter else None
         jobs, total = await self.repo.list_for_user(
             page=page, size=size,
             entity_type=entity_type,
-            status=status_enum,
+            status=status_enum, owner=owner,
         )
         return {
             "items": [self._job_summary(j) for j in jobs],

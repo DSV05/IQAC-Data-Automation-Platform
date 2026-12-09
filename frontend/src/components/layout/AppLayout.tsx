@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet } from "react-router-dom";
 import {
   LayoutDashboard, Users, Upload, FileBarChart, Bot, Search,
-  Settings, Bell, ChevronDown, LogOut, Moon, Sun, Menu, X,
+  Bell, LogOut, Moon, Sun, Menu, X,
   Database, ClipboardCheck, Workflow, ShieldCheck, MessageSquareText, Wand2,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -14,14 +14,14 @@ import { hasMinimumRole } from "@/utils/roles";
 const NAV_ITEMS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, permission: null },
   { to: "/master-data", label: "Master Data", icon: Database, permission: null },
-  { to: "/uploads", label: "Data Upload", icon: Upload, permission: null },
-  { to: "/validation", label: "Data Validation", icon: ShieldCheck, permission: null },
+  { to: "/uploads", label: "Data Upload", icon: Upload, permission: "data_entry_operator" as const },
+  { to: "/validation", label: "Data Validation", icon: ShieldCheck, permission: "data_entry_operator" as const },
   { to: "/reports", label: "Reports", icon: FileBarChart, permission: null },
   { to: "/excel-autofill", label: "Excel Auto-Fill", icon: Wand2, permission: null },
   { to: "/ai-search", label: "AI Search", icon: Bot, permission: null },
   { to: "/rag-chatbot", label: "RAG Chatbot", icon: MessageSquareText, permission: null },
   { to: "/search", label: "Global Search", icon: Search, permission: null },
-  { to: "/workflow", label: "Workflow", icon: Workflow, permission: "department_coordinator" as const },
+  { to: "/workflow", label: "Workflow", icon: Workflow, permission: null },
   { to: "/notifications", label: "Notifications", icon: Bell, permission: null },
   { to: "/users", label: "Users", icon: Users, permission: "iqac_admin" as const },
   { to: "/audit", label: "Audit Logs", icon: ClipboardCheck, permission: "iqac_admin" as const },

@@ -110,6 +110,8 @@ async def list_submissions(
     # Non-reviewers only ever see their own department, regardless of what they ask for.
     effective_department_id = department_id
     if not _can_review(current_user):
+        if current_user.department_id is None:
+            return []
         effective_department_id = current_user.department_id
 
     status_enum = WorkflowStatus(status_filter.value) if status_filter else None

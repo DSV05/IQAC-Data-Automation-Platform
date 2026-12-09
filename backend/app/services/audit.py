@@ -54,6 +54,7 @@ async def record_change(
     before: dict[str, Any] | None,
     after: dict[str, Any] | None,
     academic_year: str | None = None,
+    upload_job_id: uuid.UUID | None = None,
     source: str = "manual_edit",
 ) -> None:
     before = before or {}
@@ -89,7 +90,7 @@ async def record_change(
         changed_by=changed_by,
         changed_by_name=changed_by_name,
         academic_year=academic_year or after.get("academic_year") or before.get("academic_year"),
-        source=source,
+        source=source, upload_job_id=upload_job_id,
         changes=changes,
         entity_label=label,
     )

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search, Loader2, UserCheck, UserX, ChevronLeft, ChevronRight } from "lucide-react";
+import { Plus, Search, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/store/auth.store";
 import { RoleBadge } from "@/components/shared/RoleBadge";
@@ -147,7 +147,7 @@ export default function UsersPage() {
                       : "Never"}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <div className="flex items-center justify-end gap-2">
+                    {(currentUser?.role === "super_admin" || user.role !== "super_admin") && <div className="flex items-center justify-end gap-2">
                       <button
                         onClick={() => setEditingUser(user)}
                         className="text-xs text-[#003087] hover:underline"
@@ -169,7 +169,7 @@ export default function UsersPage() {
                           {user.is_active ? "Deactivate" : "Activate"}
                         </button>
                       )}
-                    </div>
+                    </div>}
                   </td>
                 </tr>
               ))
@@ -233,8 +233,8 @@ function UserFormModal({
   onClose: () => void;
   onSuccess: () => void;
 }) {
+  const canAssignSuper = useAuthStore((s) => s.user?.role === "super_admin");
   const isEdit = !!user;
-  const qc = useQueryClient();
 
   const { data: departments } = useQuery({
     queryKey: ["departments"],
@@ -256,7 +256,8 @@ function UserFormModal({
 
   const onSubmit = async (data: any) => {
     if (isEdit) {
-      const payload: any = { full_name: data.full_name, role: data.role };
+      const payload: any = { full_name: data.full_name };
+      if (canAssignSuper) payload.role = data.role;
       if (data.department_id) payload.department_id = data.department_id;
       await updateMutation.mutateAsync(payload);
     } else {
@@ -323,11 +324,12 @@ function UserFormModal({
 
           <Field label="Role" error={errors.role?.message as string}>
             <select
+              disabled={isEdit && !canAssignSuper}
               defaultValue={user?.role ?? "viewer"}
               className="form-input"
               {...register("role", { required: "Required" })}
             >
-              {ALL_ROLES.map((r) => (
+              {ALL_ROLES.filter((r) => canAssignSuper || r !== "super_admin").map((r) => (
                 <option key={r} value={r}>{ROLE_LABELS[r]}</option>
               ))}
             </select>

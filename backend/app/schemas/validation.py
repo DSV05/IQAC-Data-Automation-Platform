@@ -21,6 +21,7 @@ class IssueType(str, Enum):
 
 class ValidationIssue(BaseModel):
     entity: str                       # e.g. "faculty", "student"
+    department_id: uuid.UUID | None = None
     record_id: uuid.UUID | None
     academic_year: str | None = None
     severity: IssueSeverity

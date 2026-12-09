@@ -15,6 +15,7 @@ export interface AuditLogEntry {
 }
 
 export interface AuditLogFilters {
+  upload_job_id?: string;
   entity_type?: string;
   entity_id?: string;
   changed_by?: string;

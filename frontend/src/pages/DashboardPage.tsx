@@ -1,3 +1,4 @@
+import { academicYears } from "@/utils/academicYears";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -14,7 +15,7 @@ import { dashboardService } from "@/services/dashboard.service";
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, ArcElement, Tooltip, Legend);
 
-const ACADEMIC_YEARS = ["2024-25", "2023-24", "2022-23", "2021-22", "2020-21"];
+const ACADEMIC_YEARS = academicYears;
 const BRAND = "#003087";
 const GOLD = "#C9A227";
 
@@ -26,6 +27,14 @@ const SDG_LABELS: Record<number, string> = {
   15: "Life on Land", 16: "Peace & Justice", 17: "Partnerships",
 };
 
+import apiClient from "@/services/api";
+import { Link } from "react-router-dom";
+
+interface Readiness {
+  id: string; name: string; status: string; issues: number; deadline: string | null;
+  counts: Record<string, number>;
+}
+
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const [academicYear, setAcademicYear] = useState("2024-25");
@@ -33,6 +42,13 @@ export default function DashboardPage() {
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ["dashboard-summary", academicYear],
     queryFn: () => dashboardService.getSummary(academicYear),
+  });
+
+  const [showReadiness, setShowReadiness] = useState(false);
+  const readiness = useQuery<Readiness[]>({
+    queryKey: ["readiness", user?.id, academicYear],
+    queryFn: async () => (await apiClient.get("/dashboard/readiness", {params: {academic_year: academicYear}})).data,
+    enabled: showReadiness,
   });
 
   return (
@@ -67,6 +83,16 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      <section className="rounded-xl border p-4">
+        <button onClick={() => setShowReadiness(!showReadiness)} aria-expanded={showReadiness} className="font-semibold">Department readiness</button>
+        {showReadiness && (readiness.isError ? <p>Readiness could not be loaded.</p> : readiness.isLoading ? <p>Loading readiness…</p> :
+          <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>
+            {["Department", "Faculty", "Students", "Research", "Issues", "Workflow", "Deadline"].map(h => <th key={h} className="py-2">{h}</th>)}
+          </tr></thead><tbody>{readiness.data?.map(row => <tr className="border-t" key={row.id}><td>{row.name}</td>
+            {["faculty","students","research"].map(entity => <td key={entity}><Link className="underline" to={`/master-data?entity=${entity}&year=${academicYear}&department=${row.id}`}>{row.counts[entity] || "Missing"}</Link></td>)}
+            <td>{user?.role === "viewer" ? row.issues : <Link className="underline" to={`/validation?checked=1&year=${academicYear}&department=${row.id}`}>{row.issues}</Link>}</td><td>{row.status}</td><td>{row.deadline ?? "—"}</td>
+          </tr>)}</tbody></table>{readiness.data?.length === 0 && <p>No assigned departments.</p>}</div>)}
+      </section>
       {isLoading && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 8 }).map((_, i) => (

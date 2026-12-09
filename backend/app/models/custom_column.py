@@ -8,11 +8,18 @@ uploads.py::download_template for how these get merged into the sheet.
 """
 import uuid
 
-from sqlalchemy import String, UniqueConstraint
+from app.db.session import Base
+from sqlalchemy import JSON, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import BaseModel
+
+
+class TemplateHeaders(Base):
+    __tablename__ = "template_headers"
+    entity: Mapped[str] = mapped_column(String(50), primary_key=True)
+    labels: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
 class CustomColumnDef(BaseModel):

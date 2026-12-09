@@ -1,3 +1,4 @@
+import { academicYears } from "@/utils/academicYears";
 import { useEffect, useRef, useState } from "react";
 import {
   Wand2, Upload, FileSpreadsheet, Trash2, RefreshCw, Download,
@@ -6,7 +7,14 @@ import {
 import { excelTemplatesService } from "@/services/excel-templates.service";
 import type { ExcelTemplateItem, FillHistoryItem, TokenInfo } from "@/types";
 
+const ACADEMIC_YEARS = ["All years", ...academicYears];
+
+import apiClient from "@/services/api";
+import { useMinimumRole } from "@/hooks/useMinimumRole";
+
 export default function ExcelAutoFillPage() {
+  const canManage = useMinimumRole("department_coordinator");
+  const [reportType, setReportType] = useState("");
   const [templates, setTemplates] = useState<ExcelTemplateItem[]>([]);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [history, setHistory] = useState<FillHistoryItem[]>([]);
@@ -23,8 +31,11 @@ export default function ExcelAutoFillPage() {
   useEffect(() => {
     loadTemplates();
     loadHistory();
-    excelTemplatesService.getTokens(academicYear).then(setTokens).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    excelTemplatesService.getTokens(academicYear === "All years" ? undefined : academicYear).then(setTokens).catch(() => {});
+  }, [academicYear]);
 
   const loadTemplates = () => excelTemplatesService.listTemplates().then((ts) => {
     setTemplates(ts);
@@ -38,7 +49,7 @@ export default function ExcelAutoFillPage() {
     if (!file || uploading) return;
     setUploading(true);
     try {
-      await excelTemplatesService.uploadTemplate(file, uploadTitle.trim() || file.name);
+      await excelTemplatesService.uploadTemplate(file, uploadTitle.trim() || file.name, reportType);
       setUploadTitle("");
       if (fileInputRef.current) fileInputRef.current.value = "";
       loadTemplates();
@@ -59,7 +70,9 @@ export default function ExcelAutoFillPage() {
     if (!selectedTemplateId || filling) return;
     setFilling(true);
     try {
-      await excelTemplatesService.fillAndDownload(selectedTemplateId, academicYear.trim() || undefined);
+      await excelTemplatesService.fillAndDownload(
+        selectedTemplateId, academicYear === "All years" ? undefined : academicYear,
+      );
       loadHistory();
     } catch (e: any) {
       alert(e?.response?.data?.detail || "Fill failed. Please try again.");
@@ -95,7 +108,7 @@ export default function ExcelAutoFillPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Upload + template library */}
         <div className="space-y-4">
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+          {canManage && <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <h2 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
               <Upload className="w-4 h-4" /> Upload Template
             </h2>
@@ -111,6 +124,9 @@ export default function ExcelAutoFillPage() {
               placeholder="Title (e.g. AISHE Official Template 2023-24)"
               className="w-full rounded-md border border-input bg-background text-xs px-3 py-2"
             />
+            <select aria-label="Report type" value={reportType} onChange={e => setReportType(e.target.value)} className="border rounded p-2">
+              <option value="">Standalone workbook</option><option value="nirf">NIRF</option><option value="aishe">AISHE</option><option value="naac_ssr">NAAC SSR</option>
+            </select>
             <button
               onClick={handleUpload}
               disabled={uploading}
@@ -123,7 +139,7 @@ export default function ExcelAutoFillPage() {
               <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
               Only .xlsx is supported. Put tokens like {"{{nirf.faculty_total}}"} directly into cells first.
             </p>
-          </div>
+          </div>}
 
           <div className="rounded-xl border border-border bg-card overflow-hidden">
             <div className="px-4 py-3 border-b border-border">
@@ -153,12 +169,18 @@ export default function ExcelAutoFillPage() {
                       {t.sheet_count} sheet{t.sheet_count === 1 ? "" : "s"} · {t.token_count} token{t.token_count === 1 ? "" : "s"}
                     </p>
                   </div>
-                  <button
+                  {t.is_active && <span className="text-xs">Active</span>}
+                  {canManage && t.report_type && !t.is_active && <button className="underline text-xs" onClick={async e => {
+                    e.preventDefault();
+                    try { await apiClient.post(`/excel-templates/${t.id}/activate`); loadTemplates(); }
+                    catch (error: any) { alert(error.response?.data?.detail ?? "Activation failed."); }
+                  }}>Check &amp; activate</button>}
+                  {canManage && <button
                     onClick={(e) => { e.preventDefault(); handleDelete(t.id); }}
                     className="text-muted-foreground hover:text-red-600 transition flex-shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  </button>}
                 </label>
               ))}
             </div>
@@ -166,15 +188,18 @@ export default function ExcelAutoFillPage() {
 
           <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <h2 className="text-sm font-semibold text-foreground">Fill &amp; Download</h2>
-            <input
+            <select
               value={academicYear}
               onChange={(e) => setAcademicYear(e.target.value)}
-              placeholder="2023-24 (leave blank for all years)"
-              className="w-full rounded-md border border-input bg-background text-xs px-3 py-2"
-            />
+              className="w-full rounded-md border border-input bg-background text-xs px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#003087]"
+            >
+              {ACADEMIC_YEARS.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
             <button
               onClick={handleFill}
-              disabled={filling || !selectedTemplateId}
+              disabled={!canManage || filling || !selectedTemplateId}
               className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#C9A227] hover:bg-[#B08F1E] text-white font-medium px-3 py-2 text-xs transition disabled:opacity-50"
             >
               {filling ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
@@ -199,10 +224,12 @@ export default function ExcelAutoFillPage() {
           <div className="overflow-y-auto flex-1 divide-y divide-border">
             {filteredTokens.map((t) => (
               <div key={t.token} className="px-4 py-2 flex items-center gap-2">
-                <code className="text-xs font-mono text-[#003087] flex-1 truncate">{t.token}</code>
-                <span className="text-[11px] text-muted-foreground truncate max-w-[100px]">
-                  {String(t.sample_value)}
-                </span>
+                <code
+                  className="text-xs font-mono text-[#003087] flex-1 truncate"
+                  title={t.token}
+                >
+                  {t.token.replace(/^\{\{|\}\}$/g, "")}
+                </code>
                 <button
                   onClick={() => copyToken(t.token)}
                   className="text-muted-foreground hover:text-foreground transition flex-shrink-0"

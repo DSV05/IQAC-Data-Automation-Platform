@@ -10,6 +10,7 @@ Both are careful to fail into a clear, stored error rather than crash —
 ingestion marks the document `failed` with a reason; chat logs an
 `error` status with a user-facing message.
 """
+import asyncio
 import time
 import uuid
 from pathlib import Path
@@ -46,7 +47,7 @@ class RAGIngestionService:
 
         file_path = Path(settings.RAG_DOCS_DIR) / doc.stored_filename
         try:
-            pages = extract_pages(file_path)
+            pages = await asyncio.to_thread(extract_pages, file_path)
             chunks = self._split_into_chunks(pages, doc)
             if not chunks:
                 raise PDFExtractionError("No usable text chunks were produced from this PDF.")
@@ -57,7 +58,10 @@ class RAGIngestionService:
             doc.chunk_count = len(chunks)
             doc.vector_ids = ids
             doc.status = RAGDocumentStatus.READY
-            doc.error_message = None
+            unreadable = [str(i) for i, page in enumerate(pages, 1) if not page.strip()]
+            doc.error_message = (
+                "No readable text on pages " + ", ".join(unreadable) if unreadable else None
+            )
 
         except PDFExtractionError as exc:
             doc.status = RAGDocumentStatus.FAILED
@@ -123,22 +127,28 @@ class RAGChatService:
             )
             if not results:
                 answer = (
-                    "I don't have any indexed documents to search yet (or none matched this "
-                    "question). Upload a NAAC SSR, Annual Report, or similar PDF first, then ask again."
+                    "I couldn't find any indexed passages for the selected document. "
+                    "Check its processing status in the document list."
+                    if document_id else
+                    "There are no indexed passages to search yet. Upload a PDF and wait for it to be ready."
                 )
             else:
                 context_blocks = []
                 for i, (doc, score) in enumerate(results, start=1):
+                    field_row = rag_vectorstore.matching_field_row(question, doc.page_content)
+                    excerpt = doc.page_content
+                    if field_row:
+                        excerpt = f"Matching table row: {field_row}\n\n{excerpt}"
                     context_blocks.append(
                         f"[Source {i}] ({doc.metadata.get('title')}, page {doc.metadata.get('page')}):\n"
-                        f"{doc.page_content}"
+                        f"{excerpt}"
                     )
                     sources.append({
                         "document_id": doc.metadata.get("document_id"),
                         "title": doc.metadata.get("title"),
                         "filename": doc.metadata.get("filename"),
                         "page": doc.metadata.get("page"),
-                        "snippet": doc.page_content[:300],
+                        "snippet": (field_row or doc.page_content)[:300],
                         "score": float(score),
                     })
                 context = "\n\n".join(context_blocks)
@@ -148,7 +158,10 @@ class RAGChatService:
                     "You are an assistant helping IQAC (Internal Quality Assurance Cell) staff "
                     "at Ganpat University answer questions about their institutional documents "
                     "(NAAC SSR, Annual Reports, NIRF submissions, policies).\n\n"
-                    "Answer ONLY using the context sources below. If the answer isn't in the "
+                    "Answer ONLY using the context sources below. For a field lookup, "
+                    "give only the value from the row with "
+                    "the requested label and its citation. Preserve the document's wording. "
+                    "If the answer isn't in the "
                     "context, say so clearly instead of guessing. When you use a fact, cite it "
                     "inline like [Source 1], [Source 2], matching the source numbers given.\n\n"
                     f"CONTEXT:\n{context}"

@@ -180,6 +180,8 @@ class AuthService:
 
     async def create_user(self, data: UserCreate, created_by: User) -> UserRead:
         """Only IQAC Admin+ can create users."""
+        if data.role == UserRole.SUPER_ADMIN and created_by.role != UserRole.SUPER_ADMIN:
+            raise HTTPException(status_code=403, detail="Only Super Admin can assign this role.")
         existing = await self.repo.get_by_email(data.email)
         if existing:
             raise HTTPException(
@@ -213,6 +215,11 @@ class AuthService:
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
 
+        if updated_by.role != UserRole.SUPER_ADMIN and UserRole.SUPER_ADMIN in (user.role, data.role):
+            raise HTTPException(status_code=403, detail="Only Super Admin can manage Super Admin accounts.")
+
+        if data.role is not None and data.role != user.role and updated_by.role != UserRole.SUPER_ADMIN:
+            raise HTTPException(403, "Only Super Admin can change an existing user's role.")
         update_data = data.model_dump(exclude_unset=True)
         user = await self.repo.update(user, **update_data)
         return UserRead.model_validate(user)

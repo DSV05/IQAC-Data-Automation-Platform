@@ -26,8 +26,11 @@ class UploadRepository(BaseRepository[UploadJob]):
         size: int = 20,
         entity_type: str | None = None,
         status: UploadStatus | None = None,
+        owner: uuid.UUID | None = None,
     ) -> tuple[list[UploadJob], int]:
         filters = []
+        if owner is not None:
+            filters.append(UploadJob.uploaded_by == owner)
         if entity_type:
             filters.append(UploadJob.entity_type == entity_type)
         if status:

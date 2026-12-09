@@ -164,6 +164,11 @@ class ExcelValidator:
         self.mode = mode
         self.specs = get_column_specs(entity_type)
         self.aliases = get_all_aliases(entity_type)
+        from app.utils.db_inserter import _REPO_MAP
+        repo = _REPO_MAP.get(entity_type)
+        self.enum_choices = {
+            c.name: set(c.type.enums) for c in repo.model.__table__.columns if hasattr(c.type, "enums")
+        } if repo else {}
         self.required = get_required_fields(entity_type)
         self.natural_keys = get_natural_keys(entity_type)
 
@@ -353,7 +358,13 @@ class ExcelValidator:
         value = str(raw).strip()
 
         if spec.dtype == "str":
-            return self._apply_value_map(spec.db_field, value)
+            choices = self.enum_choices.get(spec.db_field)
+            if choices and value.lower() in choices:
+                return value.lower()
+            mapped = self._apply_value_map(spec.db_field, value)
+            if choices and mapped not in choices:
+                raise ValueError(f"Expected one of {', '.join(sorted(choices))}, got '{value}'")
+            return mapped
         elif spec.dtype == "int":
             try:
                 return int(float(value))

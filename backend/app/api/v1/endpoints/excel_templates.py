@@ -35,7 +35,7 @@ from app.services.excel_autofill_service import (
     TemplateNotFoundError,
 )
 from app.utils.excel_autofill import ExcelAutoFillError
-from app.utils.token_registry import build_token_registry, describe_tokens
+from app.utils.token_registry import build_table_registry, build_token_registry, describe_table_tokens, describe_tokens
 
 router = APIRouter()
 settings = get_settings()
@@ -51,6 +51,8 @@ def _template_to_item(t: ExcelTemplate) -> ExcelTemplateItem:
         sheet_count=t.sheet_count,
         token_count=t.token_count,
         file_size_bytes=t.file_size_bytes,
+        report_type=t.report_type,
+        is_active=t.is_active,
         uploaded_by_name=t.uploader.full_name if t.uploader else None,
         created_at=t.created_at,
     )
@@ -62,15 +64,23 @@ async def get_available_tokens(
     current_user: User = Depends(require_permission("reports:read")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Reference list of every {{token}} available for use inside an uploaded template."""
+    """Reference list of every placeholder usable inside an uploaded template
+    — both single-cell {{token}}s and the {{table:name.field}} kind that
+    expand into one row per record (rosters like faculty/placements).
+    """
     tokens = await build_token_registry(db, academic_year)
-    return describe_tokens(tokens)
+    tables = await build_table_registry(db, academic_year)
+    return describe_tokens(tokens) + describe_table_tokens(tables)
 
 
 @router.post("", response_model=ExcelTemplateItem, status_code=status.HTTP_201_CREATED)
 async def upload_template(
     file: UploadFile = File(...),
     title: str = Form(...),
+    report_type: str | None = Form(
+        None, description="nirf | naac_ssr | aishe — set this to offer the template on the Report Generator "
+                           "card for that type. Leave blank for a plain Auto-Fill library upload.",
+    ),
     current_user: User = Depends(require_permission("reports:create")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -78,6 +88,8 @@ async def upload_template(
     ext = Path(original_filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Only .xlsx files are supported.")
+    if report_type and report_type not in {"nirf", "naac_ssr", "aishe"}:
+        raise HTTPException(status_code=400, detail="report_type must be nirf, naac_ssr, or aishe.")
 
     contents = await file.read()
     if len(contents) > settings.rag_max_file_bytes:  # reuse the same 50MB cap as RAG uploads
@@ -85,7 +97,28 @@ async def upload_template(
 
     service = ExcelTemplateService(db)
     try:
-        template = await service.upload(current_user.id, title, original_filename, contents)
+        template = await service.upload(current_user.id, title, original_filename, contents, report_type)
+    except ExcelAutoFillError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return _template_to_item(template)
+
+
+@router.post("/{template_id}/activate", response_model=ExcelTemplateItem)
+async def activate_template(
+    template_id: uuid_lib.UUID,
+    current_user: User = Depends(require_permission("reports:create")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Makes this the template the Report Generator uses for its report_type
+    — this is the 'change the template' action the Report Generator's own
+    card should call so NIRF/NAAC/AISHE layout changes never need a deploy.
+    """
+    service = ExcelTemplateService(db)
+    try:
+        template = await service.set_active(template_id)
+    except TemplateNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ExcelAutoFillError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -22,6 +22,52 @@ def _year_filter(model, academic_year: str | None):
     return model.academic_year == academic_year if academic_year else True
 
 
+def _enum(value):
+    return value.value if hasattr(value, "value") else value
+
+
+def _title(value: object | None) -> str | None:
+    return str(value).replace("_", " ").title() if value is not None else None
+
+
+async def get_nirf_rosters(db: AsyncSession, academic_year: str | None) -> dict:
+    """Row-level detail (not just totals) for NIRF's roster sheets — FACULTY
+    LIST and PLACEMENT DATA. Kept separate from get_nirf_data() because these
+    are lists of records for a {{table:...}} template, not {{token}} scalars.
+    """
+    faculty_rows = (await db.execute(
+        select(Faculty, Department.name).join(Department, Faculty.department_id == Department.id)
+        .where(_year_filter(Faculty, academic_year)).order_by(Faculty.full_name)
+    )).all()
+    faculty_list = [
+        {
+            "employee_id": f.employee_id, "institute": f.institute, "department": dept,
+            "full_name": f.full_name, "designation": _title(_enum(f.designation)),
+            "gender": _title(_enum(f.gender)), "qualification": _title(_enum(f.qualification)),
+            "date_of_joining": str(f.date_of_joining) if f.date_of_joining else "",
+            "employment_type": _title(_enum(f.employment_type)),
+        }
+        for f, dept in faculty_rows
+    ]
+
+    placements = (await db.execute(select(Placement).where(_year_filter(Placement, academic_year)))).scalars().all()
+    by_company: dict[str, list] = {}
+    for placement in placements:
+        by_company.setdefault(placement.company_name or "Not specified", []).append(placement)
+    placement_by_company = []
+    for company, rows in sorted(by_company.items()):
+        salaries = [r.package_lpa * 100000 for r in rows if r.package_lpa is not None]
+        placement_by_company.append({
+            "company_name": company, "academic_year": academic_year or "All years",
+            "students_placed": len(rows),
+            "maximum_salary_inr": max(salaries) if salaries else "",
+            "minimum_salary_inr": min(salaries) if salaries else "",
+            "median_salary_inr": sorted(salaries)[len(salaries) // 2] if salaries else "",
+        })
+
+    return {"faculty_list": faculty_list, "placement_by_company": placement_by_company}
+
+
 async def get_nirf_data(db: AsyncSession, academic_year: str | None) -> dict:
     """NIRF cares about: faculty ratios, research output & citations, placements, patents."""
     faculty_total = await db.scalar(

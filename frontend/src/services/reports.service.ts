@@ -7,6 +7,14 @@ export const reportsService = {
     return res.data;
   },
 
+  downloadFinal: async (id: string, filename: string) => {
+    const {data} = await apiClient.get(`/reports/history/${id}/download`, {responseType: "blob"});
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
   history: async (limit = 20): Promise<ReportHistoryItem[]> => {
     const res = await apiClient.get("/reports/history", { params: { limit } });
     return res.data;
@@ -16,14 +24,14 @@ export const reportsService = {
   generateAndDownload: async (
     reportType: ReportType,
     reportFormat: ReportFormat,
-    academicYear?: string
+    academicYear?: string, final = false
   ): Promise<void> => {
     const res = await apiClient.post(
       "/reports/generate",
       null,
       {
         params: {
-          report_type: reportType,
+          final, report_type: reportType,
           report_format: reportFormat,
           academic_year: academicYear || undefined,
         },

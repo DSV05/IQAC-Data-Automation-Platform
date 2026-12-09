@@ -152,6 +152,24 @@ async def list_documents(
     return [_document_to_item(d) for d in docs]
 
 
+@router.post("/documents/{document_id}/retry", status_code=202)
+async def retry_document(document_id: uuid.UUID, background_tasks: BackgroundTasks,
+                         current_user: User = Depends(require_permission("rag:manage")),
+                         db: AsyncSession = Depends(get_db)):
+    doc = await db.get(RAGDocument, document_id, with_for_update=True)
+    if doc is None:
+        raise HTTPException(404, "Document not found.")
+    if doc.status != RAGDocumentStatus.FAILED:
+        raise HTTPException(409, "Only a failed document can be retried.")
+    if not (Path(settings.RAG_DOCS_DIR) / doc.stored_filename).is_file():
+        raise HTTPException(409, "The original PDF is missing. Upload it again.")
+    doc.status = RAGDocumentStatus.PROCESSING
+    doc.error_message = None
+    await db.commit()
+    background_tasks.add_task(_run_ingestion, document_id)
+    return {"status": "processing"}
+
+
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: uuid.UUID,

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { academicYears } from "@/utils/academicYears";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Upload, Download, FileSpreadsheet, CheckCircle,
@@ -8,7 +9,7 @@ import { uploadService } from "@/services/upload.service";
 import { FileDropzone } from "@/components/uploads/FileDropzone";
 import { UploadResultPanel } from "@/components/uploads/UploadResultPanel";
 
-const ACADEMIC_YEARS = ["2024-25", "2023-24", "2022-23", "2021-22", "2020-21"];
+const ACADEMIC_YEARS = academicYears;
 
 const ENTITY_TYPES = [
   { value: "faculty",        label: "Faculty",          template: true },
@@ -16,7 +17,7 @@ const ENTITY_TYPES = [
   { value: "research",       label: "Research Publications", template: true },
   { value: "patents",        label: "Patents",           template: true },
   { value: "placements",     label: "Placements",        template: true },
-  { value: "higher_studies", label: "Higher Studies",    template: false },
+  { value: "higher_studies", label: "Higher Studies",    template: true },
   { value: "funded_projects",label: "Sponsored Research Projects", template: true },
   { value: "mous",           label: "MoUs",              template: true },
   { value: "events",         label: "Events",            template: true },
@@ -44,13 +45,21 @@ const STATUS_COLORS = {
   pending:   "bg-gray-100 text-gray-600",
 };
 
+import { useMinimumRole } from "@/hooks/useMinimumRole";
+
 export default function UploadsPage() {
+  const canManage = useMinimumRole("iqac_admin");
   const qc = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [entityType, setEntityType] = useState("faculty");
   const [academicYear, setAcademicYear] = useState("2024-25");
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [preview, setPreview] = useState<{
+    inserted_rows: number; updated_rows: number; skipped_rows: number; error_rows: number;
+    preview_rows: {row: number; action: string; detail: string}[];
+  } | null>(null);
+  useEffect(() => setPreview(null), [file, entityType, academicYear]);
   const [result, setResult] = useState<any>(null);
 
   const [clearing, setClearing] = useState(false);
@@ -103,6 +112,12 @@ export default function UploadsPage() {
     setProgress(0);
     setResult(null);
     try {
+      if (!preview) {
+        const draft = await uploadService.uploadFile(file, entityType, academicYear, undefined, true);
+        if (draft.status === "failed") setResult(draft);
+        else setPreview(draft);
+        return;
+      }
       const res = await uploadService.uploadFile(
         file, entityType, academicYear,
         (pct) => setProgress(pct),
@@ -222,7 +237,15 @@ export default function UploadsPage() {
               </div>
             )}
 
-            {/* Upload button */}
+            {preview && <section className="space-y-2 text-sm">
+              <h3 className="font-semibold">Import preview</h3>
+              <p>{preview.inserted_rows} inserts · {preview.updated_rows} updates · {preview.skipped_rows} skips · {preview.error_rows} errors</p>
+              <div className="max-h-48 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>Sheet row</th><th>Action</th><th>Details</th></tr></thead>
+                <tbody>{preview.preview_rows.map((row, i) => <tr key={i}><td>{row.row}</td><td>{row.action}</td><td>{row.detail}</td></tr>)}</tbody>
+              </table></div>
+              {preview.preview_rows.length === 200 && <p>Showing up to 200 details.</p>}
+              <button disabled={uploading} onClick={() => setPreview(null)} className="underline">Cancel preview</button>
+            </section>}
             <button
               onClick={handleUpload}
               disabled={!file || uploading}
@@ -231,7 +254,7 @@ export default function UploadsPage() {
               {uploading ? (
                 <><RefreshCw className="w-4 h-4 animate-spin" /> Processing…</>
               ) : (
-                <><Upload className="w-4 h-4" /> Upload & Validate</>
+                <><Upload className="w-4 h-4" /> {preview ? "Confirm import" : "Preview import"}</>
               )}
             </button>
           </div>
@@ -247,7 +270,7 @@ export default function UploadsPage() {
           <div className="rounded-xl border border-border bg-card p-5 space-y-4">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-semibold text-foreground">Recent Uploads</h2>
-              {!!jobsData?.items?.length && (
+              {canManage && !!jobsData?.items?.length && (
                 <div className="flex items-center gap-3">
                   {stuckCount > 0 && (
                     <button
@@ -300,14 +323,15 @@ export default function UploadsPage() {
                           {STATUS_ICONS[job.status as keyof typeof STATUS_ICONS]}
                           {job.status}
                         </span>
-                        <button
+                        {canManage && <a className="text-xs underline" href={`/audit?upload_job_id=${job.id}`}>Changes</a>}
+                        {canManage && <button
                           onClick={() => handleDeleteJob(job.id)}
                           disabled={deletingId === job.id}
                           title="Remove from history"
                           className="p-0.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition disabled:opacity-50"
                         >
                           <X className="w-3.5 h-3.5" />
-                        </button>
+                        </button>}
                       </div>
                     </div>
 

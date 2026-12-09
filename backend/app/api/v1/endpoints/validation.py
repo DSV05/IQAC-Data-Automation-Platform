@@ -26,7 +26,7 @@ async def run_validation(
     db: AsyncSession = Depends(get_db),
 ):
     """Run all duplicate/orphan/consistency checks and return the report as JSON."""
-    engine = ValidationEngine(db)
+    engine = ValidationEngine(db, current_user)
     return await engine.run(academic_year=academic_year)
 
 
@@ -37,7 +37,7 @@ async def export_validation_report(
     db: AsyncSession = Depends(get_db),
 ):
     """Run all checks and download the results as a styled Excel workbook."""
-    engine = ValidationEngine(db)
+    engine = ValidationEngine(db, current_user)
     report = await engine.run(academic_year=academic_year)
     excel_bytes = generate_validation_report_excel(report)
 

@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import String, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.dependencies import get_current_user, get_db
-from app.models.awards import Award
+from app.api.v1.dependencies import get_current_active_user, get_db
+from app.core.permissions import department_filters
+from app.models.user import User
+from app.models.awards import Award, Consultancy
 from app.models.faculty import Faculty
 from app.models.green import (
     EnergyConsumption,
@@ -67,7 +69,7 @@ async def global_search(
     academic_year: str | None = Query(None, description="Filter by academic year"),
     limit: int = Query(default=50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    _: Any = Depends(get_current_user),
+    current_user: User = Depends(get_current_active_user),
 ) -> dict:
     """
     Search across all master data categories simultaneously.
@@ -91,7 +93,7 @@ async def global_search(
         )
         if academic_year:
             stmt = stmt.where(Faculty.academic_year == academic_year)
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(Faculty, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "faculty", str(r.id),
@@ -117,7 +119,7 @@ async def global_search(
         )
         if academic_year:
             stmt = stmt.where(Student.academic_year == academic_year)
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(Student, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "students", str(r.id),
@@ -144,7 +146,7 @@ async def global_search(
         )
         if academic_year:
             stmt = stmt.where(ResearchPublication.academic_year == academic_year)
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(ResearchPublication, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "research", str(r.id),
@@ -170,7 +172,7 @@ async def global_search(
         )
         if academic_year:
             stmt = stmt.where(Patent.academic_year == academic_year)
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(Patent, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "patents", str(r.id),
@@ -196,7 +198,7 @@ async def global_search(
         )
         if academic_year:
             stmt = stmt.where(Placement.academic_year == academic_year)
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(Placement, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "placements", str(r.id),
@@ -220,14 +222,16 @@ async def global_search(
                 func.lower(MoU.purpose).like(like),
             )
         )
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        if academic_year:
+            stmt = stmt.where(MoU.academic_year == academic_year)
+        rows = (await db.execute(stmt.where(*department_filters(MoU, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "mous", str(r.id),
                 r.partner_name,
-                f"{r.partner_country} · {r.mou_type.value}",
-                str(r.start_date.year) if r.start_date else None,
-                None,
+                f"{r.partner_country} · {r.mou_type or r.partner_type.value}",
+                r.academic_year,
+                r.department_id,
                 {"partner_country": r.partner_country},
             )
             for r in rows
@@ -245,7 +249,7 @@ async def global_search(
         )
         if academic_year:
             stmt = stmt.where(Event.academic_year == academic_year)
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(Event, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "events", str(r.id),
@@ -263,74 +267,74 @@ async def global_search(
     # ── Awards ────────────────────────────────────────────────────────────────
     if "awards" in categories:
         stmt = select(Award).where(
-        or_(
-            func.lower(Award.title).like(like),
-            func.lower(Award.awarding_body).like(like),
-            func.lower(Award.recipient_name).like(like),
+            or_(
+                func.lower(Award.title).like(like),
+                func.lower(Award.awarding_body).like(like),
+                func.lower(Award.recipient_name).like(like),
+            )
         )
-    )
 
-    if academic_year:
-        stmt = stmt.where(Award.academic_year == academic_year)
+        if academic_year:
+            stmt = stmt.where(Award.academic_year == academic_year)
 
-    rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(Award, current_user)).limit(limit))).scalars().all()
 
-    hits = [
-        _hit(
-            "awards",
-            str(r.id),
-            r.title,
-            f"{r.awarding_body} · {r.recipient_name}",
-            r.academic_year,
-            str(r.department_id) if r.department_id else None,
-            {
-                "awarding_body": r.awarding_body,
-                "recipient_name": r.recipient_name,
-                "recipient_type": r.recipient_type,
-            },
-        )
-        for r in rows
-    ]
+        hits = [
+            _hit(
+                "awards",
+                str(r.id),
+                r.title,
+                f"{r.awarding_body} · {r.recipient_name}",
+                r.academic_year,
+                str(r.department_id) if r.department_id else None,
+                {
+                    "awarding_body": r.awarding_body,
+                    "recipient_name": r.recipient_name,
+                    "recipient_type": r.recipient_type,
+                },
+            )
+            for r in rows
+        ]
 
-    results.extend(hits)
-    category_counts["awards"] = len(hits)
+        results.extend(hits)
+        category_counts["awards"] = len(hits)
 
     # ── SDG Activities ────────────────────────────────────────────────────────
     if "sdg" in categories:
-     stmt = select(SDGActivity).where(
-        or_(
-            func.lower(SDGActivity.title).like(like),
-            func.lower(SDGActivity.description).like(like),
-            func.lower(SDGActivity.activity_type).like(like),
-            func.cast(SDGActivity.sdg_primary, String).like(like),
-            func.lower(SDGActivity.sdg_secondary).like(like),
-            func.lower(SDGActivity.outcome).like(like),
+        stmt = select(SDGActivity).where(
+            or_(
+                func.lower(SDGActivity.title).like(like),
+                func.lower(SDGActivity.description).like(like),
+                func.lower(SDGActivity.activity_type).like(like),
+                func.cast(SDGActivity.sdg_primary, String).like(like),
+                func.lower(SDGActivity.sdg_secondary).like(like),
+                func.lower(SDGActivity.outcome).like(like),
+            )
         )
-    )
 
-    if academic_year:
-        stmt = stmt.where(SDGActivity.academic_year == academic_year)
+        if academic_year:
+            stmt = stmt.where(SDGActivity.academic_year == academic_year)
 
-    rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(SDGActivity, current_user)).limit(limit))).scalars().all()
 
-    hits = [
-        _hit(
-            "sdg",
-            str(r.id),
-            r.title,
-            f"SDG {r.sdg_primary} · {r.activity_type}",
-            r.academic_year,
-            str(r.department_id) if r.department_id else None,
-            {
-                "sdg_goal": r.sdg_primary,
-                "activity_type": r.activity_type,
-            },
-        )
-        for r in rows
-    ]
+        hits = [
+            _hit(
+                "sdg",
+                str(r.id),
+                r.title,
+                f"SDG {r.sdg_primary} · {r.activity_type}",
+                r.academic_year,
+                str(r.department_id) if r.department_id else None,
+                {
+                    "sdg_goal": r.sdg_primary,
+                    "activity_type": r.activity_type,
+                },
+            )
+            for r in rows
+        ]
 
-    results.extend(hits)
-    category_counts["sdg"] = len(hits)
+        results.extend(hits)
+        category_counts["sdg"] = len(hits)
 
     # ── Funded Projects ───────────────────────────────────────────────────────
     if "funded_projects" in categories:
@@ -345,7 +349,7 @@ async def global_search(
         )
         if academic_year:
             stmt = stmt.where(FundedProject.academic_year == academic_year)
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(FundedProject, current_user)).limit(limit))).scalars().all()
         hits = [
             _hit(
                 "funded_projects", str(r.id),
@@ -362,24 +366,49 @@ async def global_search(
 
     # ── Higher Studies ────────────────────────────────────────────────────────
     if "higher_studies" in categories:
-         stmt = select(HigherStudy).where(
-        or_(
-            func.lower(HigherStudy.student_name).like(like),
-            func.lower(HigherStudy.enrollment_no).like(like),
-            func.lower(HigherStudy.admitted_program).like(like),
-            func.lower(HigherStudy.admitted_institute).like(like),
-            func.lower(HigherStudy.admitted_university).like(like),
-            func.lower(HigherStudy.country).like(like),
-            func.lower(HigherStudy.entrance_exam).like(like),
+        stmt = select(HigherStudy).where(
+            or_(
+                func.lower(HigherStudy.student_name).like(like),
+                func.lower(HigherStudy.enrollment_no).like(like),
+                func.lower(HigherStudy.admitted_program).like(like),
+                func.lower(HigherStudy.admitted_institute).like(like),
+                func.lower(HigherStudy.admitted_university).like(like),
+                func.lower(HigherStudy.country).like(like),
+                func.lower(HigherStudy.entrance_exam).like(like),
+            )
         )
-    )
 
-    if academic_year:
-        stmt = stmt.where(HigherStudy.academic_year == academic_year)
+        if academic_year:
+            stmt = stmt.where(HigherStudy.academic_year == academic_year)
 
-    rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        rows = (await db.execute(stmt.where(*department_filters(HigherStudy, current_user)).limit(limit))).scalars().all()
 
     # ── compile ───────────────────────────────────────────────────────────────
+        hits = [
+            _hit("higher_studies", str(r.id), r.student_name, r.admitted_institute,
+                 r.academic_year, r.department_id, {"program": r.admitted_program})
+            for r in rows
+        ]
+        results.extend(hits)
+        category_counts["higher_studies"] = len(hits)
+
+    for category, model, fields in (
+        ("energy", EnergyConsumption, ("academic_year", "remarks")),
+        ("water", WaterConsumption, ("academic_year", "remarks")),
+        ("waste", WasteManagement, ("academic_year", "disposal_method", "vendor_name", "remarks")),
+        ("consultancy", Consultancy, ("title", "client_name", "faculty_names")),
+    ):
+        if category in categories:
+            stmt = select(model).where(or_(*(getattr(model, field).ilike(like) for field in fields)))
+            if academic_year:
+                stmt = stmt.where(model.academic_year == academic_year)
+            rows = (await db.scalars(stmt.where(*department_filters(model, current_user)).limit(limit))).all()
+            hits = [_hit(category, str(r.id), getattr(r, "title", category.title()),
+                         getattr(r, "remarks", None), r.academic_year,
+                         getattr(r, "department_id", None), {}) for r in rows]
+            results.extend(hits)
+            category_counts[category] = len(hits)
+
     total = len(results)
     results = results[:limit]
 

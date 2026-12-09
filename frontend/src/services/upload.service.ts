@@ -6,13 +6,14 @@ export const uploadService = {
     entityType: string,
     academicYear: string,
     onProgress?: (pct: number) => void,
+    preview = false,
   ) => {
     const form = new FormData();
     form.append("file", file);
     form.append("entity_type", entityType);
     form.append("academic_year", academicYear);
 
-    const res = await apiClient.post("/uploads", form, {
+    const res = await apiClient.post(preview ? "/uploads/preview" : "/uploads", form, {
       headers: { "Content-Type": "multipart/form-data" },
       onUploadProgress: (e) => {
         if (onProgress && e.total) {

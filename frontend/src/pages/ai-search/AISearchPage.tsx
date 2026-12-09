@@ -8,6 +8,7 @@ import { usePersistedState } from "@/hooks/usePersistedState";
 import type { AIQueryHistoryItem, AISchemaInfo, NLQueryResponse } from "@/types";
 
 export default function AISearchPage() {
+  const [academicYear, setAcademicYear] = useState("2024-25");
   const [info, setInfo] = useState<AISchemaInfo | null>(null);
   const [question, setQuestion] = usePersistedState("ai_search:question", "");
   const [asking, setAsking] = useState(false);
@@ -31,7 +32,7 @@ export default function AISearchPage() {
     setAsking(true);
     setResult(null);
     try {
-      const res = await aiSearchService.ask(finalQuestion);
+      const res = await aiSearchService.ask(finalQuestion, academicYear);
       setResult(res);
       loadHistory();
     } catch (e: any) {
@@ -85,13 +86,13 @@ export default function AISearchPage() {
         )}
       </div>
 
+      <label className="text-sm">Academic year <input className="border rounded px-2 py-1" value={academicYear} onChange={e => setAcademicYear(e.target.value)} placeholder="2024-25" /></label>
+      {result?.explanation && <p>{result.explanation}</p>}
       {info && !info.ai_configured && (
         <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3 border border-amber-200 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
           <span>
-            AI Search isn't configured yet on this server. An administrator needs to set an
-            OPENAI_API_KEY (or point AI_PROVIDER at a local Ollama instance) before questions
-            can be answered.
+            Verified counts are available. Configure an AI provider to answer other questions.
           </span>
         </div>
       )}

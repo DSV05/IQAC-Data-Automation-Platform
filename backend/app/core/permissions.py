@@ -54,6 +54,7 @@ ROLE_PERMISSIONS: dict[UserRole, set[str]] = {
         "rag:manage",
     },
     UserRole.IQAC_ADMIN: {
+        "uploads:manage",
         "users:read",
         "users:create",
         "users:update",
@@ -92,6 +93,14 @@ def get_all_permissions(role: UserRole) -> set[str]:
         if ROLE_LEVEL[r] <= level:
             permissions |= perms
     return permissions
+
+
+def department_filters(model, user):
+    """Detailed departmental rows are scoped to the account; shared rows remain readable."""
+    if user is None or has_minimum_role(user, UserRole.IQAC_ADMIN) or not hasattr(model, "department_id"):
+        return []
+    from sqlalchemy import or_
+    return [or_(model.department_id == user.department_id, model.department_id.is_(None))]
 
 
 def has_permission(user: User, permission: str) -> bool:

@@ -239,6 +239,14 @@ SDG_COLUMNS: list[ColumnSpec] = [
 # ── Registry: entity type → column spec list ──────────────────────────────────
 
 ENTITY_COLUMNS: dict[str, list[ColumnSpec]] = {
+    "higher_studies": [
+        ColumnSpec("department", "str", False, ["department name", "department code"]),
+        ColumnSpec("student_name", "str"), ColumnSpec("gender", "str"),
+        ColumnSpec("admitted_program", "str"), ColumnSpec("admitted_institute", "str"),
+        ColumnSpec("enrollment_no", "str", False), ColumnSpec("admitted_university", "str", False),
+        ColumnSpec("country", "str", False), ColumnSpec("entrance_exam", "str", False),
+        ColumnSpec("scholarship_amount", "float", False), ColumnSpec("remarks", "str", False),
+    ],
     "faculty":        FACULTY_COLUMNS,
     "students":       STUDENT_COLUMNS,
     "research":       RESEARCH_COLUMNS,

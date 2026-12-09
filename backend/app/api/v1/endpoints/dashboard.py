@@ -24,3 +24,9 @@ async def dashboard_summary(
     db: AsyncSession = Depends(get_db),
 ):
     return await DashboardService(db).get_summary(academic_year)
+
+
+@router.get("/readiness")
+async def department_readiness(academic_year: str, current_user: User = Depends(require_permission("dashboard:read")),
+                               db: AsyncSession = Depends(get_db)):
+    return await DashboardService(db).readiness(academic_year, current_user)

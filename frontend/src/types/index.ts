@@ -13,6 +13,8 @@ export interface User {
   full_name: string;
   role: UserRole;
   department_id: string | null;
+  department?: { id: string; name: string; code: string } | null;
+  last_login_at?: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -153,6 +155,7 @@ export interface ReportTypeInfo {
 }
 
 export interface ReportHistoryItem {
+  provenance?: { template: string; submissions: Record<string, number> } | null;
   id: string;
   report_type: ReportType;
   report_format: ReportFormat;
@@ -164,6 +167,8 @@ export interface ReportHistoryItem {
 // ── Excel Auto-Fill (Module 9) ──────────────────────────────────────────────
 
 export interface ExcelTemplateItem {
+  report_type?: string | null;
+  is_active?: boolean;
   id: string;
   title: string;
   original_filename: string;

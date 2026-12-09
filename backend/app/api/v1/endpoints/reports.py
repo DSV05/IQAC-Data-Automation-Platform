@@ -6,14 +6,15 @@ POST /api/v1/reports/generate        — generate & download a report (xlsx or p
 GET  /api/v1/reports/history         — past report generations
 """
 import io
+import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.permissions import require_permission
+from app.core.permissions import has_permission, require_permission
 from app.db.session import get_db
 from app.models.reports import ReportGenerationLog
 from app.models.user import User
@@ -37,6 +38,7 @@ async def get_report_types(
 
 @router.post("/generate")
 async def generate_report(
+    final: bool = False,
     report_type: str = Query(..., description="nirf | naac_ssr | aishe"),
     report_format: str = Query("xlsx", description="xlsx | pdf"),
     academic_year: str | None = Query(None, description="e.g. 2023-24; omit for all years"),
@@ -48,14 +50,17 @@ async def generate_report(
     if report_type == "nirf" and report_format != "xlsx":
         raise HTTPException(status_code=400, detail="NIRF Data is available only as the official Excel workbook.")
 
-    service = ReportService(db)
+    if final and not has_permission(current_user, "reports:approve"):
+        raise HTTPException(403, "Only IQAC administrators can finalize reports.")
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy import text
     try:
-        file_bytes = await service.generate(
-            user_id=current_user.id,
-            report_type=report_type,
-            report_format=report_format,
-            academic_year=academic_year,
-        )
+        if final:
+            async with AsyncSession(bind=db.bind) as snapshot:
+                await snapshot.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+                file_bytes = await ReportService(snapshot).generate(current_user.id, report_type, report_format, academic_year, final=True)
+        else:
+            file_bytes = await ReportService(db).generate(current_user.id, report_type, report_format, academic_year)
     except (UnknownReportTypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -84,3 +89,14 @@ async def get_report_history(
     )
     result = await db.execute(stmt)
     return result.scalars().all()
+
+
+@router.get("/history/{report_id}/download")
+async def download_final_report(report_id: uuid.UUID, current_user: User = Depends(require_permission("reports:read")),
+                                db: AsyncSession = Depends(get_db)):
+    query = select(ReportGenerationLog.final_file, ReportGenerationLog.report_format).where(
+        ReportGenerationLog.id == report_id, ReportGenerationLog.user_id == current_user.id)
+    row = (await db.execute(query)).one_or_none()
+    if not row or row.final_file is None:
+        raise HTTPException(404, "Final report unavailable.")
+    return Response(content=row.final_file, media_type=MEDIA_TYPES[row.report_format.value])

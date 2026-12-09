@@ -115,9 +115,15 @@ class NLToSQLService:
         rows: list[dict] = []
         truncated = False
 
+        reference = VERIFIED_QUESTIONS.get(question.strip().casefold())
+        if reference and academic_year:
+            from app.services.dashboard import DashboardService
+            breakdown = await DashboardService(self.db)._dept_breakdown(academic_year)
+            rows = breakdown[reference]
+            columns = ["department", "count"]
         try:
-            raw_sql = await self._generate_sql(question, academic_year)
-            generated_sql = validate_sql(raw_sql, settings.AI_SQL_ROW_LIMIT)
+            raw_sql = None if reference and academic_year else await self._generate_sql(question, academic_year)
+            generated_sql = validate_sql(raw_sql, settings.AI_SQL_ROW_LIMIT) if raw_sql else None
         except SQLGuardError as exc:
             status = AIQueryStatus.BLOCKED
             error_message = str(exc)
@@ -162,11 +168,22 @@ class NLToSQLService:
             "row_count": len(rows),
             "execution_ms": execution_ms,
             "truncated": truncated,
-            "explanation": None,
+            "explanation": (
+                f"Verified dashboard count for {academic_year}, all departments."
+                if reference and academic_year else
+                f"Requested year: {academic_year or 'all years'}. Department filters are shown in the generated SQL."
+            ),
             "error_message": error_message,
             "ai_provider": settings.AI_PROVIDER,
         }
 
 
+VERIFIED_QUESTIONS = {
+    "active faculty by department": "faculty_by_department",
+    "active students by department": "students_by_department",
+    "research publications by department": "publications_by_department",
+}
+
+
 def get_example_questions() -> list[str]:
-    return EXAMPLE_QUESTIONS
+    return list(VERIFIED_QUESTIONS) + EXAMPLE_QUESTIONS

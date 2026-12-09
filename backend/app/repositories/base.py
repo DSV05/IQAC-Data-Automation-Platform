@@ -6,6 +6,10 @@ import math
 import uuid
 from typing import Any, Generic, List, Optional, TypeVar
 
+from fastapi import HTTPException
+from app.core.permissions import department_filters, has_minimum_role
+from app.models.user import Department, UserRole
+from app.models.workflow import WorkflowStatus, WorkflowSubmission
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +19,7 @@ T = TypeVar("T")
 class BaseRepository(Generic[T]):
     model: type
 
-    def __init__(self, db: AsyncSession, actor: Any = None, source: str = "manual_edit") -> None:
+    def __init__(self, db: AsyncSession, actor: Any = None, source: str = "manual_edit", upload_job_id: uuid.UUID | None = None) -> None:
         """
         actor: the currently-authenticated User performing this change, or
         None. When set, create()/update()/delete() automatically write an
@@ -29,10 +33,11 @@ class BaseRepository(Generic[T]):
         self.db = db
         self.actor = actor
         self.source = source
+        self.upload_job_id = upload_job_id
 
     async def get_by_id(self, record_id: uuid.UUID) -> Optional[Any]:
         result = await self.db.execute(
-            select(self.model).where(self.model.id == record_id)
+            select(self.model).where(self.model.id == record_id, *department_filters(self.model, self.actor))
         )
         return result.scalar_one_or_none()
 
@@ -46,6 +51,7 @@ class BaseRepository(Generic[T]):
         query = select(self.model)
         count_q = select(func.count()).select_from(self.model)
 
+        filters = [*(filters or []), *department_filters(self.model, self.actor)]
         if filters:
             from sqlalchemy import and_
             query = query.where(and_(*filters))
@@ -62,7 +68,29 @@ class BaseRepository(Generic[T]):
         result = await self.db.execute(query.offset(offset).limit(size))
         return list(result.scalars().all()), total
 
+    async def _check_write(self, department_id, academic_year) -> None:
+        if self.actor is None or not hasattr(self.model, "department_id"):
+            return
+        if not has_minimum_role(self.actor, UserRole.IQAC_ADMIN):
+            if self.actor.department_id is None or department_id != self.actor.department_id:
+                raise HTTPException(403, "Select a record in your assigned department.")
+        if department_id and academic_year:
+            # Serialize department writes with final locking, even before a submission exists.
+            await self.db.scalar(select(Department.id).where(Department.id == department_id).with_for_update(read=True))
+            state = await self.db.scalar(
+                select(WorkflowSubmission.status).where(
+                    WorkflowSubmission.department_id == department_id,
+                    WorkflowSubmission.academic_year == academic_year,
+                ).with_for_update(read=True)
+            )
+            if state == WorkflowStatus.LOCKED:
+                raise HTTPException(409, "This department's submission is locked for the selected year.")
+
     async def create(self, **kwargs: Any) -> Any:
+        if (self.actor and hasattr(self.model, "department_id") and not kwargs.get("department_id")
+                and not has_minimum_role(self.actor, UserRole.IQAC_ADMIN)):
+            kwargs["department_id"] = self.actor.department_id
+        await self._check_write(kwargs.get("department_id"), kwargs.get("academic_year"))
         instance = self.model(**kwargs)
         self.db.add(instance)
         await self.db.flush()
@@ -72,6 +100,12 @@ class BaseRepository(Generic[T]):
         return instance
 
     async def update(self, instance: Any, **kwargs: Any) -> Any:
+        department = getattr(instance, "department_id", None)
+        year = getattr(instance, "academic_year", None)
+        await self._check_write(department, year)
+        destination = (kwargs.get("department_id", department), kwargs.get("academic_year", year))
+        if destination != (department, year):
+            await self._check_write(*destination)
         before_snapshot = self._snapshot(instance) if self.actor is not None else None
         for key, value in kwargs.items():
             setattr(instance, key, value)
@@ -82,6 +116,7 @@ class BaseRepository(Generic[T]):
         return instance
 
     async def delete(self, instance: Any) -> None:
+        await self._check_write(getattr(instance, "department_id", None), getattr(instance, "academic_year", None))
         if self.actor is not None:
             before_snapshot = self._snapshot(instance)
             await self._log("delete", instance, before=before_snapshot, after_override={})
@@ -115,5 +150,5 @@ class BaseRepository(Generic[T]):
             before=before,
             after=after,
             academic_year=getattr(instance, "academic_year", None),
-            source=self.source,
+            source=self.source, upload_job_id=self.upload_job_id,
         )

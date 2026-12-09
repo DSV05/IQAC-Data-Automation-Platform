@@ -1,3 +1,4 @@
+import { academicYears } from "@/utils/academicYears";
 /**
  * GlobalSearchPage
  * ─────────────────
@@ -23,7 +24,7 @@ import {
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const YEARS = ["2024-25", "2023-24", "2022-23", "2021-22", "2020-21"];
+const YEARS = academicYears;
 
 const CATEGORY_META: Record<
   SearchCategory,

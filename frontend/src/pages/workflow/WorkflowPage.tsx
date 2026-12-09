@@ -129,7 +129,7 @@ export default function WorkflowPage() {
       </div>
 
       {/* Submit panel — visible to anyone with workflow:submit (department_coordinator+) */}
-      <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+      {(isReviewer || user?.role === "department_coordinator") && <div className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
           <Send className="w-4 h-4" /> Submit for Review
         </h2>
@@ -166,7 +166,7 @@ export default function WorkflowPage() {
             Submit
           </button>
         </div>
-      </div>
+      </div>}
 
       {/* Submissions list */}
       <div className="rounded-xl border border-border bg-card overflow-hidden">

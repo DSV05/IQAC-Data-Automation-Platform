@@ -28,6 +28,7 @@ class ReportHistoryItem(BaseModel):
     report_type: ReportTypeSchema
     report_format: ReportFormatSchema
     academic_year: str | None
+    provenance: dict | None = None
     file_size_bytes: int | None
     created_at: datetime
 

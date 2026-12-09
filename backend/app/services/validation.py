@@ -40,8 +40,12 @@ from app.schemas.validation import (
 )
 
 
+from app.core.permissions import department_filters
+
+
 class ValidationEngine:
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, actor=None):
+        self.actor = actor
         self.db = db
         self.issues: list[ValidationIssue] = []
         self._records_scanned = 0
@@ -86,7 +90,7 @@ class ValidationEngine:
     # -- Helpers -------------------------------------------------------------
 
     async def _fetch(self, model, academic_year: str | None):
-        stmt = select(model)
+        stmt = select(model).where(*department_filters(model, self.actor))
         if academic_year and hasattr(model, "academic_year"):
             stmt = stmt.where(model.academic_year == academic_year)
         rows = (await self.db.execute(stmt)).scalars().all()
@@ -99,7 +103,7 @@ class ValidationEngine:
     ):
         self.issues.append(
             ValidationIssue(
-                entity=entity,
+                entity=entity, department_id=getattr(record, "department_id", None),
                 record_id=getattr(record, "id", None),
                 academic_year=getattr(record, "academic_year", None),
                 severity=severity,

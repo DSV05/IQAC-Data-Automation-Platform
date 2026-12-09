@@ -14,12 +14,19 @@ export const excelTemplatesService = {
     return res.data;
   },
 
-  uploadTemplate: async (file: File, title: string): Promise<ExcelTemplateItem> => {
+  uploadTemplate: async (file: File, title: string, reportType?: string): Promise<ExcelTemplateItem> => {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("title", title);
+    if (reportType) formData.append("report_type", reportType);
+    // apiClient defaults to "Content-Type: application/json" for every
+    // request. Left in place, axios sees that + a FormData body and
+    // JSON-stringifies the FormData instead of sending it as multipart —
+    // silently destroying the uploaded file. Explicitly unsetting it here
+    // (not just omitting it) is what lets axios skip that path and lets the
+    // browser generate its own multipart boundary.
     const res = await apiClient.post("/excel-templates", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
+      headers: { "Content-Type": undefined },
     });
     return res.data;
   },

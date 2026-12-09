@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.dependencies import get_current_active_user
 from app.core.permissions import has_minimum_role
 from app.db.session import get_db
-from app.models.custom_column import CustomColumnDef
+from app.models.custom_column import CustomColumnDef, TemplateHeaders
 from app.models.user import User, UserRole
 from app.schemas.custom_column import CustomColumnCreate, CustomColumnItem
 
@@ -105,3 +105,40 @@ async def delete_custom_column(
         )
     )
     await db.commit()
+
+
+@router.get("/{entity_type}/headers")
+async def get_headers(entity_type: str, current_user: User = Depends(get_current_active_user),
+                      db: AsyncSession = Depends(get_db)):
+    headers = await db.get(TemplateHeaders, entity_type)
+    return headers.labels if headers else {}
+
+
+@router.put("/{entity_type}/headers")
+async def save_headers(entity_type: str, labels: dict[str, str], current_user: User = Depends(get_current_active_user),
+                       db: AsyncSession = Depends(get_db)):
+    from sqlalchemy.dialects.postgresql import insert
+    from app.utils.column_maps import get_column_specs, get_all_aliases
+    from app.utils.excel_validator import RECORD_ID_ALIASES
+
+    _require_iqac_admin(current_user)
+    fields = {spec.db_field for spec in get_column_specs(entity_type)}
+    if not fields or not labels.keys() <= fields:
+        raise HTTPException(422, "Unknown template or field.")
+    labels = {key: value.strip() for key, value in labels.items()}
+    if any(not value or len(value) > 200 for value in labels.values()):
+        raise HTTPException(422, "Headers must contain between 1 and 200 characters.")
+    aliases = get_all_aliases(entity_type)
+    custom_labels = (await db.scalars(select(CustomColumnDef.label).where(
+        CustomColumnDef.entity_type == entity_type))).all()
+    reserved = {label.lower() for label in custom_labels} | RECORD_ID_ALIASES
+    for key, label in labels.items():
+        normalized = label.lower().rstrip("*").strip()
+        if label != label.rstrip("*") or normalized in reserved or aliases.get(normalized, key) != key:
+            raise HTTPException(422, f"Header '{label}' conflicts with another column.")
+    displayed = [labels.get(key, key.replace("_", " ")).casefold() for key in fields]
+    if len(set(displayed)) != len(displayed) or "record id" in displayed:
+        raise HTTPException(422, "Each column requires a distinct header.")
+    query = insert(TemplateHeaders).values(entity=entity_type, labels=labels)
+    await db.execute(query.on_conflict_do_update(index_elements=["entity"], set_={"labels": labels}))
+    return labels

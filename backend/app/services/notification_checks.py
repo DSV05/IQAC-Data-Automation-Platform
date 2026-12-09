@@ -20,12 +20,12 @@ triggered on demand via POST /api/v1/notifications/run-checks.
 """
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.models.faculty import Faculty
-from app.models.notification import Deadline, NotificationType
+from app.models.notification import Deadline, Notification, NotificationType
 from app.models.research import ResearchPublication
 from app.models.student import Student
 from app.models.user import Department, UserRole
@@ -80,6 +80,7 @@ async def run_missing_data_alerts(db: AsyncSession, academic_year: str) -> int:
     """Returns how many departments were flagged as having no data for the given year."""
     notifier = NotificationService(db)
 
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": "missing-data:" + academic_year})
     result = await db.execute(select(Department).where(Department.is_active == True))  # noqa: E712
     departments = list(result.scalars().all())
 
@@ -101,13 +102,18 @@ async def run_missing_data_alerts(db: AsyncSession, academic_year: str) -> int:
             )
         )
 
-        if (faculty_count or 0) == 0 and (student_count or 0) == 0 and (research_count or 0) == 0:
-            title = f"No data entered yet for {academic_year}"
-            message = (
-                f"{dept.name} has no faculty, student, or research records for {academic_year} yet. "
-                "Please upload or enter data before the submission deadline."
-            )
-            await notifier.notify_department(dept.id, NotificationType.MISSING_DATA, title, message, link="/uploads")
+        missing = [label for label, count in (("faculty", faculty_count), ("students", student_count),
+                                               ("research publications", research_count)) if not count]
+        if missing:
+            title = f"Missing datasets for {academic_year}"
+            message = f"{dept.name} has no records for: {', '.join(missing)}."
+            duplicate = await db.scalar(select(Notification.id).where(
+                Notification.type == NotificationType.MISSING_DATA, Notification.title == title,
+                Notification.message == message, func.date(Notification.created_at) == date.today(),
+            ).limit(1))
+            if duplicate:
+                continue
+            await notifier.notify_department(dept.id, NotificationType.MISSING_DATA, title, message, link="/dashboard")
             flagged += 1
 
     await db.commit()

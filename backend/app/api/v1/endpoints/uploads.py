@@ -16,7 +16,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import CurrentUser
-from app.core.permissions import require_permission
+from app.core.permissions import has_permission, require_permission
 from app.db.session import get_db
 from app.models.user import User
 from app.repositories.upload import UploadRepository
@@ -30,6 +30,14 @@ def get_upload_service(db: AsyncSession = Depends(get_db)) -> UploadService:
 
 
 # ── Upload a file ─────────────────────────────────────────────────────────────
+
+@router.post("/preview")
+async def preview_upload(file: UploadFile = File(...), entity_type: str = Form(...),
+                         academic_year: str = Form(...), mode: str = Form("insert"),
+                         current_user: User = Depends(require_permission("uploads:create")),
+                         service: UploadService = Depends(get_upload_service)):
+    return await service.preview(file, entity_type, academic_year, current_user, mode)
+
 
 @router.post("", status_code=201)
 async def upload_file(
@@ -74,7 +82,8 @@ async def list_upload_jobs(
     service: UploadService = Depends(get_upload_service),
 ):
     return await service.list_jobs(page=page, size=size,
-                                   entity_type=entity_type, status_filter=status)
+                                   entity_type=entity_type, status_filter=status,
+                                   owner=None if has_permission(current_user, "uploads:manage") else current_user.id)
 
 
 # ── Clear jobs (bulk) ─────────────────────────────────────────────────────────
@@ -86,7 +95,7 @@ async def clear_upload_jobs(
         None,
         description="Comma-separated statuses to clear (e.g. 'failed,processing'). Omit to clear all.",
     ),
-    current_user: User = Depends(require_permission("uploads:create")),
+    current_user: User = Depends(require_permission("uploads:manage")),
     service: UploadService = Depends(get_upload_service),
 ):
     statuses = [s.strip() for s in status.split(",")] if status else None
@@ -99,7 +108,7 @@ async def clear_upload_jobs(
 @router.delete("/{job_id}", status_code=204)
 async def delete_upload_job(
     job_id: uuid.UUID,
-    current_user: User = Depends(require_permission("uploads:create")),
+    current_user: User = Depends(require_permission("uploads:manage")),
     service: UploadService = Depends(get_upload_service),
 ):
     await service.delete_job(job_id)
@@ -115,7 +124,7 @@ async def get_upload_job(
 ):
     repo = UploadRepository(db)
     job = await repo.get_with_uploader(job_id)
-    if not job:
+    if not job or (not has_permission(current_user, "uploads:manage") and job.uploaded_by != current_user.id):
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Upload job not found")
 
@@ -148,7 +157,7 @@ async def download_error_report(
     current_user: CurrentUser,
     service: UploadService = Depends(get_upload_service),
 ):
-    report_bytes, filename = await service.get_error_report(job_id)
+    report_bytes, filename = await service.get_error_report(job_id, owner=None if has_permission(current_user, "uploads:manage") else current_user.id)
     return Response(
         content=report_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -221,6 +230,11 @@ async def download_template(
         if key.startswith("label_") and value
     }
 
+    from app.models.custom_column import TemplateHeaders
+    headers = await db.get(TemplateHeaders, entity_type)
+    if headers:
+        label_overrides.update(headers.labels)
+
     def to_cell_value(v):
         if v is None:
             return ""
@@ -236,7 +250,7 @@ async def download_template(
     if academic_year:
         repo_cls = _REPO_MAP.get(entity_type)
         if repo_cls is not None:
-            repo = repo_cls(db)
+            repo = repo_cls(db, actor=current_user)
             existing_rows, _ = await repo.list(
                 page=1, size=100_000,
                 filters=[repo.model.academic_year == academic_year],

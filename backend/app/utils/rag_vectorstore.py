@@ -8,7 +8,10 @@ single-process safeguard (fine for the one Uvicorn worker this app
 runs today; a multi-worker deployment would need a real lock, e.g. Redis).
 """
 import asyncio
+import math
 import os
+import re
+from collections import Counter
 from pathlib import Path
 
 from app.core.config import get_settings
@@ -67,23 +70,78 @@ async def delete_ids(ids: list[str]) -> None:
         await asyncio.to_thread(store.save_local, settings.RAG_INDEX_DIR)
 
 
+_STOP_WORDS = set("a an and are as at be by did do does document for from how in is of on or "
+                  "report that the this to was were what which who with".split())
+
+
+def _terms(text):
+    # PDF table cells sometimes join labels to names (e.g. "coordinatorSubrat").
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def _keyword_ranking(query, documents):
+    terms = set(_terms(query)) - _STOP_WORDS
+    if not terms:
+        return []
+    counts = {}
+    frequencies = Counter()
+    for row, doc in documents.items():
+        hits = Counter(t for t in _terms(doc.page_content) if t in terms)
+        if hits:
+            counts[row] = hits
+            frequencies.update(hits.keys())
+    # Rare terms such as an acronym carry more evidence than common report vocabulary.
+    weights = {t: math.log1p((len(documents) - n + 0.5) / (n + 0.5))
+               for t, n in frequencies.items()}
+    return sorted(counts, key=lambda row: sum(weights[t] * n / (n + 1)
+                  for t, n in counts[row].items()), reverse=True)
+
+
+def matching_field_row(question, passage):
+    """Recognize an explicit lookup of a PDF heading repeated as a row label."""
+    words = " " + " ".join(_terms(question)) + " "
+    lines = [line.strip() for line in passage.splitlines() if line.strip()]
+    for heading, row in zip(lines, lines[1:]):
+        label = _terms(heading)
+        if not 2 <= len(label) <= 12 or " " + " ".join(label) + " " not in words:
+            continue
+        if row.casefold().startswith(heading.casefold() + " "):
+            return row
+    return None
+
+
 async def similarity_search(query: str, k: int, document_id: str | None = None):
-    """
-    Returns a list of (Document, score) tuples, lowest distance (best match) first.
-    If document_id is given, restricts results to chunks from that document.
-    """
+    """Rank passages by semantic and keyword evidence. Return their original L2 distances."""
     if not _index_exists():
         return []
     embeddings = get_embeddings()
     store = await asyncio.to_thread(_load_or_create, embeddings)
 
-    filter_fn = None
-    if document_id:
-        filter_fn = {"document_id": document_id}
+    def search():
+        import faiss
+        import numpy as np
 
-    # Over-fetch a bit when filtering, since FAISS filters after the ANN search.
-    fetch_k = k * 4 if filter_fn else k
-    results = await asyncio.to_thread(
-        store.similarity_search_with_score, query, k=fetch_k, filter=filter_fn
-    )
-    return results[:k]
+        # IndexFlatL2 accepts a selector before it chooses the nearest neighbors.
+        documents = {}
+        for row, key in store.index_to_docstore_id.items():
+            doc = store.docstore.search(key)
+            if document_id is None or doc.metadata.get("document_id") == document_id:
+                documents[row] = doc
+        if not documents:
+            return []
+        rows = np.fromiter(documents, dtype=np.int64)
+        selector = faiss.IDSelectorBatch(rows)
+        params = faiss.SearchParameters(sel=selector)
+        vector = np.asarray([embeddings.embed_query(query)], dtype=np.float32)
+        distances, indices = store.index.search(vector, len(rows), params=params)
+        distance_by_row = dict(zip(indices[0], distances[0]))
+        # Reciprocal rank fusion keeps a strong match from either search in the context.
+        scores = {row: 1 / rank for rank, row in enumerate(indices[0], 1)}
+        for rank, row in enumerate(_keyword_ranking(query, documents), 1):
+            scores[row] += 1 / rank
+        field_rows = {row for row, doc in documents.items() if matching_field_row(query, doc.page_content)}
+        best = sorted(scores, key=lambda row: (row in field_rows, scores[row]), reverse=True)[:k]
+        return [(documents[row], distance_by_row[row]) for row in best]
+
+    return await asyncio.to_thread(search)

@@ -1,3 +1,4 @@
+import { academicYears } from "@/utils/academicYears";
 /**
  * MasterDataPage
  * ──────────────
@@ -5,10 +6,7 @@
  * corresponding downloadable template (backend/app/utils/column_maps.py),
  * so what's shown in this table and what's in the template always match.
  *
- * Edit Template modal persists custom column labels to localStorage and
- * passes them to the backend template download as `label_<field>` query
- * params, so the downloaded .xlsx reflects the admin's custom headers
- * (see backend/app/api/v1/endpoints/uploads.py::download_template).
+ * Template header overrides are shared through the custom-columns API.
  */
 
 import React, { useState, useEffect, useMemo } from "react";
@@ -27,10 +25,12 @@ import ExcelFilterTable from "@/components/master/ExcelFilterTable";
 import { customColumnsService, type CustomColumnItem } from "@/services/custom-columns.service";
 
 // ── Academic years ─────────────────────────────────────────────────────────────
-const YEARS = ["2024-25", "2023-24", "2022-23", "2021-22", "2020-21"];
+const YEARS = academicYears;
 
 // ── Tab definitions ────────────────────────────────────────────────────────────
 const TABS = [
+  { key: "programs", label: "Programs", icon: BookOpen, color: "text-blue-600 bg-blue-50", templateKey: "programs" },
+  { key: "higher_studies", label: "Higher Studies", icon: GraduationCap, color: "text-green-600 bg-green-50", templateKey: "higher_studies" },
   { key: "faculty",    label: "Faculty",    icon: Users,        color: "text-blue-600 bg-blue-50",       templateKey: "faculty" },
   { key: "students",   label: "Students",   icon: GraduationCap,color: "text-green-600 bg-green-50",     templateKey: "students" },
   { key: "research",   label: "Research",   icon: BookOpen,     color: "text-purple-600 bg-purple-50",   templateKey: "research" },
@@ -81,8 +81,12 @@ function loadCustomLabels(): Record<string, Record<string, string>> {
   } catch { return {}; }
 }
 
-function saveCustomLabels(all: Record<string, Record<string, string>>) {
-  localStorage.setItem(LABEL_STORAGE_KEY, JSON.stringify(all));
+function useHeaders(entity: string) {
+  const templateKey = TABS.find(t => t.key === entity)?.templateKey ?? entity;
+  return useQuery<Record<string, string>>({
+    queryKey: ["template-headers", templateKey],
+    queryFn: async () => (await apiClient.get(`/custom-columns/${templateKey}/headers`)).data,
+  });
 }
 
 // ── COLUMN DEFINITIONS — mirrors column_maps.py db_fields EXACTLY ─────────────
@@ -90,6 +94,8 @@ function saveCustomLabels(all: Record<string, Record<string, string>>) {
 //    that entity appears here too, so table and template never drift apart.
 
 const COLUMNS: Record<string, { key: string; label: string; required?: boolean; templated?: boolean; render?: (v: any, row: any) => React.ReactNode }[]> = {
+  programs: [{ key: "code", label: "Code" }, {key: "name", label: "Program"}, {key: "intake_sanctioned", label: "Sanctioned intake"}, {key: "intake_actual", label: "Actual intake"}],
+  higher_studies: [{key:"student_name",label:"Student"}, {key:"admitted_institute",label:"Institute"}, {key:"admitted_program",label:"Program"}, {key:"remarks",label:"Remarks"}],
   faculty: [
     { key: "employee_id",          label: "Employee ID",       required: true  },
     { key: "full_name",            label: "Full Name",         required: true  },
@@ -274,6 +280,8 @@ type EditFieldType = "number" | "text" | "textarea" | "checkbox" | "date" | "sel
 interface EditFieldDef { key: string; label: string; type: EditFieldType; step?: string; options?: string[] }
 
 const EDITABLE_ENTITY_FIELDS: Record<string, EditFieldDef[]> = {
+  programs: [{key:"intake_sanctioned",label:"Sanctioned intake",type:"number"}, {key:"intake_actual",label:"Actual intake",type:"number"}],
+  higher_studies: [{key:"remarks",label:"Remarks",type:"textarea"}, {key:"scholarship_amount",label:"Scholarship amount",type:"number"}],
   faculty: [
     { key: "full_name",           label: "Full Name",             type: "text" },
     { key: "institute",           label: "Institute",             type: "text" },
@@ -525,8 +533,10 @@ export default function MasterDataPage() {
 }
 
 function MasterDataPageInner() {
-  const [activeTab, setActiveTab] = useState("faculty");
-  const [year, setYear] = useState("2024-25");
+  const params = new URLSearchParams(location.search);
+  const [activeTab, setActiveTab] = useState(TABS.find(t => t.key === params.get("entity"))?.key ?? "faculty");
+  const headers = useHeaders(activeTab);
+  const [year, setYear] = useState(params.get("year") ?? "2024-25");
   const [search, setSearch] = useState("");
   const [showTemplateEditor, setShowTemplateEditor] = useState(false);
 
@@ -544,8 +554,7 @@ function MasterDataPageInner() {
   // sent, since backend/admin-only fields like is_verified/is_active have no
   // corresponding template column to relabel.
   const handleDownloadTemplate = () => {
-    const allLabels = loadCustomLabels();
-    const entityLabels = allLabels[activeTab] ?? {};
+    const entityLabels = headers.data ?? {};
     const templatedCols = (COLUMNS[activeTab] ?? []).filter((c) => c.templated !== false);
     const params = new URLSearchParams();
     templatedCols.forEach((c) => {
@@ -623,17 +632,17 @@ function MasterDataPageInner() {
               </select>
 
               {/* Download current data (or blank template if none yet) — all roles */}
-              <button
+              {activeTab !== "programs" && <button
                 onClick={handleDownloadTemplate}
                 title={`Download all ${year} ${activeTabDef.label} records to edit and re-upload`}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#003087] text-[#003087] text-sm font-medium hover:bg-[#003087]/5 transition"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download Data
-              </button>
+              </button>}
 
               {/* Edit template — IQAC Admin + Super Admin only */}
-              {isAdmin && (
+              {isAdmin && activeTab !== "programs" && (
                 <button
                   onClick={() => setShowTemplateEditor(true)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400 text-amber-700 bg-amber-50 text-sm font-medium hover:bg-amber-100 transition"
@@ -671,9 +680,10 @@ function MasterDataPageInner() {
       </div>
 
       {/* Template editor modal */}
-      {showTemplateEditor && isAdmin && (
+      {showTemplateEditor && isAdmin && headers.isSuccess && (
         <TemplateEditorModal
           entity={activeTab}
+          initialLabels={headers.data}
           entityLabel={activeTabDef.label}
           onClose={() => setShowTemplateEditor(false)}
         />
@@ -690,9 +700,16 @@ function EntityTable({ entity, year, search, canEdit }: {
   const [editingRow, setEditingRow] = useState<any | null>(null);
   const qc = useQueryClient();
 
+  const params = new URLSearchParams(location.search);
+  const recordId = params.get("entity") === entity && params.get("year") === year ? params.get("record") : null;
+  const department = params.get("department");
   const { data, isLoading, error } = useQuery({
-    queryKey: ["master", entity, year, search],
+    queryKey: ["master", entity, year, search, recordId, department],
     queryFn: async () => {
+      if (recordId) {
+        const {data: row} = await apiClient.get(`/master/${entity}/record/${recordId}`);
+        return { items: [row], pages: 1 };
+      }
       const params = { academic_year: year, size: 1000, ...(search.trim() ? { search: search.trim() } : {}) };
       const first = await apiClient.get(`/master/${entity}`, { params: { ...params, page: 1 } });
       const totalPages = first.data.pages ?? 1;
@@ -705,7 +722,7 @@ function EntityTable({ entity, year, search, canEdit }: {
           params: { ...params, page: index + 2 },
         })),
       );
-      return { ...first.data, items: [first.data.items ?? [], ...remaining.flatMap((response) => response.data.items ?? [])] };
+      return { ...first.data, items: [...(first.data.items ?? []), ...remaining.flatMap((response) => response.data.items ?? [])] };
     },
   });
 
@@ -723,8 +740,7 @@ function EntityTable({ entity, year, search, canEdit }: {
   );
 
   // Apply any custom labels saved by admin
-  const allCustomLabels = loadCustomLabels();
-  const customLabels = allCustomLabels[entity] ?? {};
+  const { data: customLabels = {} } = useHeaders(entity);
   const baseCols = COLUMNS[entity] ?? [];
 
   // Admin-added "+ Add Column" fields (see Edit Template modal) — their
@@ -757,7 +773,7 @@ function EntityTable({ entity, year, search, canEdit }: {
     </div>
   );
 
-  const items = (data?.items ?? []).map((item: any) => ({
+  const items = (data?.items ?? []).filter((row: any) => (!recordId || row.id === recordId) && (!department || row.department_id === department)).map((item: any) => ({
     ...item,
     ...(item.custom_fields ?? {}),
     ...(DEPARTMENT_MANAGED_ENTITIES.has(entity) ? {
@@ -871,14 +887,9 @@ function EntityTable({ entity, year, search, canEdit }: {
 }
 
 // ── Template Editor Modal ──────────────────────────────────────────────────────
-// Saves custom column label overrides to localStorage. These labels are then
-// applied:
-//   1. In the master table column headers (via customLabels above).
-//   2. In the downloaded template — passed as ?label_fieldName=CustomLabel
-//      query params, read by the backend in uploads.py::download_template.
-
-function TemplateEditorModal({ entity, entityLabel, onClose }: {
-  entity: string; entityLabel: string; onClose: () => void;
+// Admins can import older browser-local labels when saving shared headers.
+function TemplateEditorModal({ entity, entityLabel, initialLabels, onClose }: {
+  entity: string; entityLabel: string; initialLabels: Record<string, string>; onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const allLabels = loadCustomLabels();
@@ -890,15 +901,12 @@ function TemplateEditorModal({ entity, entityLabel, onClose }: {
   const excludedCols = allCols.filter((c) => c.templated === false);
 
   const [labels, setLabels] = useState<Record<string, string>>(() => {
-    const saved = allLabels[entity] ?? {};
+    const saved = Object.keys(initialLabels).length ? initialLabels : allLabels[entity] ?? {};
     return Object.fromEntries(baseCols.map((c) => [c.key, saved[c.key] ?? c.label]));
   });
   const [saved, setSaved] = useState(false);
   const [newColumnName, setNewColumnName] = useState("");
 
-  // Admin-added extra columns for this entity — stored server-side so they
-  // show up for every user and survive across devices/browsers, unlike the
-  // relabeling above which is a local display preference.
   const { data: customColumns = [] } = useQuery<CustomColumnItem[]>({
     queryKey: ["custom-columns", entity],
     queryFn: () => customColumnsService.list(entity),
@@ -923,9 +931,19 @@ function TemplateEditorModal({ entity, entityLabel, onClose }: {
     addColumnMutation.mutate(label);
   };
 
-  const handleSave = () => {
-    const updated = { ...loadCustomLabels(), [entity]: labels };
-    saveCustomLabels(updated);
+  const handleSave = async () => {
+    const templateKey = TABS.find(t => t.key === entity)?.templateKey ?? entity;
+    const overrides = Object.fromEntries(baseCols.filter(c => labels[c.key] !== c.label).map(c => [c.key, labels[c.key]]));
+    try {
+      await apiClient.put(`/custom-columns/${templateKey}/headers`, overrides);
+      queryClient.setQueryData(["template-headers", templateKey], overrides);
+      const legacy = loadCustomLabels();
+      delete legacy[entity];
+      localStorage.setItem(LABEL_STORAGE_KEY, JSON.stringify(legacy));
+    } catch (error: any) {
+      alert(error.response?.data?.detail ?? "Could not save template headers.");
+      return;
+    }
     setSaved(true);
     setTimeout(() => { setSaved(false); onClose(); }, 1200);
   };

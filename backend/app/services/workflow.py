@@ -34,6 +34,7 @@ class WorkflowService:
         self.db = db
 
     async def _get_or_create(self, department_id: uuid.UUID, academic_year: str) -> WorkflowSubmission:
+        await self.db.scalar(select(Department.id).where(Department.id == department_id).with_for_update())
         stmt = select(WorkflowSubmission).where(
             WorkflowSubmission.department_id == department_id,
             WorkflowSubmission.academic_year == academic_year,
@@ -107,6 +108,7 @@ class WorkflowService:
         submission = await self.db.get(WorkflowSubmission, submission_id)
         if not submission:
             raise WorkflowError("Submission not found.")
+        await self.db.refresh(submission, with_for_update=True)
         if submission.status != WorkflowStatus.SUBMITTED:
             raise WorkflowError("Only submissions awaiting review can be approved or rejected.")
 
@@ -140,6 +142,9 @@ class WorkflowService:
         submission = await self.db.get(WorkflowSubmission, submission_id)
         if not submission:
             raise WorkflowError("Submission not found.")
+        await self.db.scalar(select(Department.id).where(
+            Department.id == submission.department_id).with_for_update())
+        await self.db.refresh(submission, with_for_update=True)
         if submission.status != WorkflowStatus.APPROVED:
             raise WorkflowError("Only approved submissions can be locked.")
 

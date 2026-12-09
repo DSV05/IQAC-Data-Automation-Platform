@@ -27,15 +27,16 @@ async def list_audit_logs(
     date_from: Optional[datetime] = None,
     date_to: Optional[datetime] = None,
     q: Optional[str] = Query(None, description="Free-text match on the record's label (name/title/etc.)"),
-    page: int = 1,
-    size: int = 50,
+    upload_job_id: uuid.UUID | None = None,
+    page: int = Query(1, ge=1),
+    size: int = Query(50, ge=1, le=1000),
     current_user: User = Depends(require_permission("audit:read")),
     db: AsyncSession = Depends(get_db),
 ):
     items, total = await AuditLogRepository(db).search(
         entity_type=entity_type, entity_id=entity_id, changed_by=changed_by,
         action=action, source=source, academic_year=academic_year,
-        date_from=date_from, date_to=date_to, q=q, page=page, size=size,
+        upload_job_id=upload_job_id, date_from=date_from, date_to=date_to, q=q, page=page, size=size,
     )
     return s.PaginatedAuditLogs(
         items=[s.AuditLogRead.model_validate(i) for i in items],

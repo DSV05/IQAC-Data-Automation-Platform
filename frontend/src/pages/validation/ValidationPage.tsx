@@ -1,15 +1,20 @@
-import { useState } from "react";
+import { academicYears } from "@/utils/academicYears";
+import { useEffect, useState } from "react";
 import {
   ShieldCheck, RefreshCw, Download, AlertTriangle, XCircle,
   CheckCircle2, Filter,
 } from "lucide-react";
 import { validationService } from "@/services/validation.service";
 
-const ACADEMIC_YEARS = ["All years", "2024-25", "2023-24", "2022-23", "2021-22", "2020-21"];
+import { Link, useSearchParams } from "react-router-dom";
+import { useMinimumRole } from "@/hooks/useMinimumRole";
+
+const ACADEMIC_YEARS = ["All years", ...academicYears];
 
 interface ValidationIssue {
   entity: string;
   record_id: string | null;
+  department_id: string | null;
   academic_year: string | null;
   severity: "error" | "warning";
   issue_type: string;
@@ -43,12 +48,18 @@ const ENTITY_LABELS: Record<string, string> = {
 };
 
 export default function ValidationPage() {
-  const [academicYear, setAcademicYear] = useState("All years");
+  const [params, setParams] = useSearchParams();
+  const canExport = useMinimumRole("department_coordinator");
+  const academicYear = params.get("year") ?? "All years";
+  const updateFilter = (key: string, value: string) => setParams(p => { p.set(key, value); return p; }, { replace: true });
+  const setAcademicYear = (value: string) => { updateFilter("year", value); setReport(null); };
   const [running, setRunning] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [report, setReport] = useState<ValidationReport | null>(null);
-  const [severityFilter, setSeverityFilter] = useState<"all" | "error" | "warning">("all");
-  const [entityFilter, setEntityFilter] = useState<string>("all");
+  const severityFilter = params.get("severity") ?? "all";
+  const setSeverityFilter = (value: string) => updateFilter("severity", value);
+  const entityFilter = params.get("entity") ?? "all";
+  const setEntityFilter = (value: string) => updateFilter("entity", value);
   const [error, setError] = useState<string | null>(null);
 
   const yearParam = academicYear === "All years" ? undefined : academicYear;
@@ -59,12 +70,15 @@ export default function ValidationPage() {
     try {
       const data = await validationService.run(yearParam);
       setReport(data);
+      updateFilter("checked", "1");
     } catch (e: any) {
       setError(e?.response?.data?.detail || "Failed to run validation checks.");
     } finally {
       setRunning(false);
     }
   };
+
+  useEffect(() => { if (params.has("checked")) void runChecks(); }, [academicYear]);
 
   const handleExport = async () => {
     setExporting(true);
@@ -79,6 +93,7 @@ export default function ValidationPage() {
 
   const filteredIssues = (report?.issues || []).filter((i) => {
     if (severityFilter !== "all" && i.severity !== severityFilter) return false;
+    if (params.get("department") && i.department_id !== params.get("department")) return false;
     if (entityFilter !== "all" && i.entity !== entityFilter) return false;
     return true;
   });
@@ -123,7 +138,7 @@ export default function ValidationPage() {
           {running ? "Running checks…" : "Run Validation"}
         </button>
 
-        {report && (
+        {report && canExport && (
           <button
             onClick={handleExport}
             disabled={exporting}
@@ -208,6 +223,9 @@ export default function ValidationPage() {
                         </span>
                         {issue.identifier && (
                           <span className="text-muted-foreground">· {issue.identifier}</span>
+                        )}
+                        {issue.record_id && issue.academic_year && (
+                            <Link className="underline text-blue-700" to={`/master-data?${new URLSearchParams({entity: issue.entity === "research_publications" ? "research" : issue.entity, year: issue.academic_year, record: issue.record_id})}`}>Open record</Link>
                         )}
                         {issue.academic_year && (
                           <span className="text-muted-foreground">· {issue.academic_year}</span>

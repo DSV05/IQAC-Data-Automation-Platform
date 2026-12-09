@@ -12,6 +12,8 @@ class ExcelTemplateItem(BaseModel):
     sheet_count: int | None
     token_count: int | None
     file_size_bytes: int | None
+    report_type: str | None = None
+    is_active: bool = False
     uploaded_by_name: str | None = None
     created_at: datetime
 

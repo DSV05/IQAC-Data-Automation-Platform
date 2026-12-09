@@ -887,3 +887,34 @@ async def update_consultancy(
     if not item:
         raise HTTPException(status_code=404, detail="Consultancy project not found")
     return s.ConsultancyRead.model_validate(await repo.update(item, **data.model_dump(exclude_unset=True)))
+
+
+@router.put("/higher_studies/{record_id}", response_model=s.HigherStudyRead)
+async def update_higher_study(record_id: uuid.UUID, data: s.HigherStudyUpdate,
+                              current_user: User = Depends(require_permission("students:update")),
+                              db: AsyncSession = Depends(get_db)):
+    from fastapi import HTTPException
+    repo = HigherStudyRepository(db, actor=current_user)
+    item = await repo.get_by_id(record_id)
+    if item is None:
+        raise HTTPException(404, "Record not found.")
+    return await repo.update(item, **data.model_dump(exclude_unset=True))
+
+
+@router.get("/{entity}/record/{record_id}")
+async def get_validation_record(entity: str, record_id: uuid.UUID,
+                                current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+    from fastapi import HTTPException
+    sources = {
+        "programs": (ProgramRepository, s.ProgramRead), "faculty": (FacultyRepository, s.FacultyRead),
+        "students": (StudentRepository, s.StudentRead), "placements": (PlacementRepository, s.PlacementRead),
+        "higher_studies": (HigherStudyRepository, s.HigherStudyRead), "research": (ResearchRepository, s.ResearchPublicationRead),
+        "patents": (PatentRepository, s.PatentRead), "funded_projects": (ProjectRepository, s.FundedProjectRead),
+    }
+    if entity not in sources:
+        raise HTTPException(404, "Unknown validation entity.")
+    repo, schema = sources[entity]
+    item = await repo(db, actor=current_user).get_by_id(record_id)
+    if item is None:
+        raise HTTPException(404, "Record not found.")
+    return schema.model_validate(item)

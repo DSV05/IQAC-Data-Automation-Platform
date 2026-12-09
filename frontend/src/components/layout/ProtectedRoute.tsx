@@ -16,7 +16,7 @@ export function ProtectedRoute({ children, minimumRole }: ProtectedRouteProps) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (minimumRole && user && !hasMinimumRole(user.role, minimumRole)) {
+  if (minimumRole && (!user || !hasMinimumRole(user.role, minimumRole))) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="text-center space-y-3 max-w-md">

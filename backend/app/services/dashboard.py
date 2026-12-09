@@ -48,6 +48,36 @@ class DashboardService:
 
     # -- KPI cards -----------------------------------------------------------
 
+    async def readiness(self, academic_year, user):
+        from collections import Counter
+        from app.core.permissions import has_permission
+        from app.models.notification import Deadline
+        from app.models.workflow import WorkflowSubmission
+        from app.services.validation import ValidationEngine
+
+        departments = select(Department).where(Department.is_active.is_(True)).order_by(Department.name)
+        if not has_permission(user, "workflow:approve"):
+            departments = departments.where(Department.id == user.department_id)
+        departments = (await self.db.scalars(departments)).all()
+        if not departments:
+            return []
+        counts = {}
+        for key, model in (("faculty", Faculty), ("students", Student), ("research", ResearchPublication)):
+            query = select(model.department_id, func.count()).where(model.academic_year == academic_year)
+            counts[key] = dict((await self.db.execute(query.group_by(model.department_id))).all())
+        submissions = (await self.db.scalars(select(WorkflowSubmission).where(
+            WorkflowSubmission.academic_year == academic_year))).all()
+        status = {s.department_id: s.status.value for s in submissions}
+        deadlines = (await self.db.scalars(select(Deadline).where(
+            Deadline.academic_year == academic_year).order_by(Deadline.due_date))).all()
+        issues = Counter(i.department_id for i in (await ValidationEngine(self.db, user).run(academic_year)).issues)
+        return [{
+            "id": d.id, "name": d.name, "status": status.get(d.id, "draft"),
+            "counts": {key: data.get(d.id, 0) for key, data in counts.items()},
+            "issues": issues[d.id],
+            "deadline": next((item.due_date for item in deadlines if item.department_id in (None, d.id)), None),
+        } for d in departments]
+
     async def _kpis(self, academic_year: str) -> dict:
         total_faculty = await self._scalar(
             select(func.count()).select_from(Faculty)
